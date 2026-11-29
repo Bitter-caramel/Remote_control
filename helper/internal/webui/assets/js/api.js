@@ -310,9 +310,90 @@
     },
   };
 
+  /* 时间 / 体积 / 头像首字母的公共格式化。
+     以前聊天、播报、用户管理、机器管理、回放各写了一份 pad / timeText / fmtTime / fmtBytes，
+     文案还略有出入；统一放这里，面板直接调 UI.fmt.xxx。 */
+  function pad2(n) { return n < 10 ? "0" + n : String(n); }
+
+  function toDate(v) {
+    var d = v instanceof Date ? v : new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function sameDay(a, b) {
+    return a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate();
+  }
+
+  var fmt = {
+    pad2: pad2,
+    sameDay: function (a, b) {
+      if (!(a instanceof Date)) a = toDate(a);
+      if (!(b instanceof Date)) b = new Date();
+      if (!a || !b) return false;
+      return sameDay(a, b);
+    },
+    /* 时:分 */
+    hm: function (v) {
+      var d = toDate(v);
+      return d ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "--:--";
+    },
+    /* 时:分:秒（播报面板用） */
+    hms: function (v) {
+      var d = toDate(v);
+      if (!d) return "--:--:--";
+      return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+    },
+    /* 今天只给时:分，其它日子补「月-日」 */
+    short: function (v) {
+      var d = toDate(v);
+      if (!d) return "";
+      var now = new Date();
+      var hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+      if (sameDay(d, now)) return hm;
+      return (d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + hm;
+    },
+    /* 今天 / 昨天 / 8月9日 / 2024年8月9日（聊天记录的时间分隔） */
+    day: function (v) {
+      var d = toDate(v);
+      if (!d) return "";
+      var now = new Date();
+      if (sameDay(d, now)) return "今天";
+      if (sameDay(d, new Date(now.getTime() - 86400000))) return "昨天";
+      if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+      return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+    },
+    /* 管理面板里的完整时间；空值或明显无效时用 empty（默认「—」） */
+    dateTime: function (v, empty) {
+      var d = toDate(v);
+      var tail = empty === undefined ? "—" : empty;
+      if (!d || d.getFullYear() < 2000) return tail;
+      return d.toLocaleString();
+    },
+    /* 字节数 → 512 B / 1.2 MB */
+    size: function (n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + " B";
+      var units = ["KB", "MB", "GB", "TB"];
+      var v = n, i = -1;
+      while (v >= 1024 && i < units.length - 1) {
+        v /= 1024;
+        i++;
+      }
+      return v.toFixed(1) + " " + units[i];
+    },
+    /* 显示名首字母（头像） */
+    initial: function (name) {
+      var s = (name || "?").trim();
+      return s ? s.slice(0, 1).toUpperCase() : "?";
+    },
+  };
+
   window.UI = window.UI || {};
   window.UI.api = api;
   window.UI.prefs = prefs;
+  window.UI.fmt = fmt;
   window.UI.ROLES = ROLES;
   window.UI.b64encode = b64encode;
   window.UI.b64decode = b64decode;

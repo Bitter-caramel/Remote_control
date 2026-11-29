@@ -30,7 +30,7 @@
   var lastRead = 0;
   var unread = 0;
   var hot = false;       // 未读里是否有 @我
-  var counted = {};      // 本次会话已计过数的消息 ID（WS 与补齐会看到同一条）
+  var countedUpTo = 0;   // 已计过数的最新消息 ID（WS 与补齐会重复看到同一条，用高水位去重）
   var synced = false;
   var syncing = false;
 
@@ -82,11 +82,11 @@
 
   // 只统计别人发的新消息；撤回留痕这类系统提示不算，红点只提示真内容
   function countUnread(m) {
-    if (!m || !m.id || counted[m.id]) return;
+    if (!m || !m.id) return;
     if (m.kind === "system") return;
     if (m.user_id && m.user_id === state().userID) return;
-    if (m.id <= lastRead) return;
-    counted[m.id] = true;
+    if (m.id <= lastRead || m.id <= countedUpTo) return;
+    countedUpTo = m.id;
     unread++;
     if (mentionsMe(m.body)) hot = true;
   }
@@ -98,6 +98,7 @@
       lastRead = n;
       saveRead(n);
     }
+    if (n > countedUpTo) countedUpTo = n;
     if (unread !== 0 || hot) {
       unread = 0;
       hot = false;

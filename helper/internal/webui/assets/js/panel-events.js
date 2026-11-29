@@ -10,14 +10,6 @@
 
   var KIND_TEXT = { occupy: "接入", release: "离开" };
 
-  function pad(n) { return n < 10 ? "0" + n : String(n); }
-
-  function timeText(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "--:--:--";
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -135,7 +127,7 @@
         var kind = ev.kind || "occupy";
         var bot = ev.bot_name && ev.bot_name !== "-" ? ev.bot_name + "(" + ev.bot_id + ")" : ev.bot_id;
         item.append(
-          UI.el("span", "ev-time", timeText(ev.time)),
+          UI.el("span", "ev-time", UI.fmt.hms(ev.time)),
           UI.el("span", "ev-kind " + kind, KIND_TEXT[kind] || kind),
           UI.el("span", "ev-main", (ev.actor || "未知") + " · " + (ev.detail || "") + " · " + bot)
         );

@@ -27,43 +27,8 @@
     { cmd: "/help", desc: "命令帮助" },
   ];
 
-  function pad(n) { return n < 10 ? "0" + n : String(n); }
-
-  function sameDay(a, b) {
-    return a.getFullYear() === b.getFullYear() &&
-      a.getMonth() === b.getMonth() &&
-      a.getDate() === b.getDate();
-  }
-
-  function timeText(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    var now = new Date();
-    var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
-    if (sameDay(d, now)) return hm;
-    return (d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
-  }
-
-  function dayText(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    var now = new Date();
-    if (sameDay(d, now)) return "今天";
-    if (sameDay(d, new Date(now.getTime() - 86400000))) return "昨天";
-    if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + "月" + d.getDate() + "日";
-    return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
-  }
-
-  function clockText(iso) {
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    return pad(d.getHours()) + ":" + pad(d.getMinutes());
-  }
-
-  function initial(name) {
-    var s = (name || "?").trim();
-    return s ? s.slice(0, 1).toUpperCase() : "?";
-  }
+  /* 时间、头像首字母、体积都走 UI.fmt（见 api.js），面板里不再各留一份 */
+  var fmt = UI.fmt;
 
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
@@ -348,13 +313,13 @@
       if (!at) return null;
       var text = "";
       if (!prevAt) {
-        text = dayText(at) + " " + clockText(at);
+        text = fmt.day(at) + " " + fmt.hm(at);
       } else {
         var cur = new Date(at), prev = new Date(prevAt);
-        if (!sameDay(prev, cur)) {
-          text = dayText(at) + " " + clockText(at);
+        if (!fmt.sameDay(prev, cur)) {
+          text = fmt.day(at) + " " + fmt.hm(at);
         } else if (cur - prev >= GROUP_GAP) {
-          text = clockText(at);
+          text = fmt.hm(at);
         }
       }
       if (!text) return null;
@@ -416,18 +381,6 @@
       return "/api/chat/files/" + encodeURIComponent(id);
     }
 
-    function formatSize(n) {
-      n = Number(n) || 0;
-      if (n < 1024) return n + " B";
-      var units = ["KB", "MB", "GB", "TB"];
-      var v = n, i = -1;
-      while (v >= 1024 && i < units.length - 1) {
-        v /= 1024;
-        i++;
-      }
-      return v.toFixed(1) + " " + units[i];
-    }
-
     function isImageMessage(m) {
       return (m.file_mime || "").indexOf("image/") === 0;
     }
@@ -466,13 +419,13 @@
       a.append(UI.el("span", "chat-file-ext", extText(name)));
       var info = UI.el("span", "chat-file-info");
       info.append(UI.el("span", "chat-file-name", name),
-        UI.el("span", "chat-file-size", formatSize(m.file_size)));
+        UI.el("span", "chat-file-size", fmt.size(m.file_size)));
       a.append(info, UI.el("span", "chat-file-dl", "下载"));
       return a;
     }
 
     function openViewer(m) {
-      viewerName.textContent = (m.file_name || "图片") + " · " + formatSize(m.file_size);
+      viewerName.textContent = (m.file_name || "图片") + " · " + fmt.size(m.file_size);
       viewerSave.href = fileURL(m.file_id);
       viewerSave.download = m.file_name || "图片";
       viewerImg.src = fileURL(m.file_id);
@@ -542,7 +495,7 @@
         (m.kind === "alert" ? " alert" : "") +
         (m.kind === "notice" ? " notice" : "") +
         (mine ? " mine" : ""));
-      item.append(UI.el("div", "chat-avatar", initial(m.display_name || m.username)));
+      item.append(UI.el("div", "chat-avatar", fmt.initial(m.display_name || m.username)));
 
       var main = UI.el("div", "chat-main");
 
@@ -567,7 +520,7 @@
         textEl.append(bodyNode(m.body));
         bubble.append(textEl);
       }
-      bubble.title = timeText(m.at);
+      bubble.title = fmt.short(m.at);
       main.append(bubble);
 
       // 撤回：本人随时可撤，管理员可撤任意一条；平时收起，悬停才出现
@@ -581,6 +534,7 @@
       }
 
       item.append(main);
+      if (m.id) item.dataset.id = m.id; // 撤回时按 ID 定点移除，不必整页重绘
       return item;
     }
 
@@ -718,7 +672,7 @@
       } else {
         noticeEl.hidden = false;
         noticeText.textContent = m.body;
-        noticeMeta.textContent = (m.display_name || m.username || "管理员") + " · " + timeText(m.at);
+        noticeMeta.textContent = (m.display_name || m.username || "管理员") + " · " + fmt.short(m.at);
       }
       if (stick) scrollBottom();
     }
@@ -779,7 +733,7 @@
       } else {
         peers.forEach(function (p) {
           var row = UI.el("div", "chat-member");
-          row.append(UI.el("div", "chat-member-avatar", initial(p.display)));
+          row.append(UI.el("div", "chat-member-avatar", fmt.initial(p.display)));
           var info = UI.el("div", "chat-member-info");
           var name = UI.el("div", "chat-member-name", p.display);
           if (p.conns > 1) name.textContent += " ×" + p.conns;
@@ -1035,7 +989,7 @@
       logEl.insertBefore(frag, anchor);
       // 拼接处同一天且间隔不足 5 分钟时，旧页首的时间分隔线会重复，去掉旧的那条
       if (prev && oldFirst && oldHead && oldHead.classList.contains("chat-time-sep") &&
-          sameDay(new Date(prev.at), new Date(oldFirst.at)) &&
+          fmt.sameDay(new Date(prev.at), new Date(oldFirst.at)) &&
           new Date(oldFirst.at) - new Date(prev.at) < GROUP_GAP) {
         oldHead.remove();
       }
@@ -1083,11 +1037,17 @@
           if (ev.id) {
             messages = messages.filter(function (m) { return m.id !== ev.id; });
             delete seen[ev.id];
-            // 重新渲染成本很低（一页最多 50 条），比给每个节点打 ID 标记更简单
-            var keepScroll = logEl.scrollTop;
-            renderAll(messages);
-            logEl.scrollTop = keepScroll;
-            refreshJump();
+            // 定点移除那一条：翻了十几页历史时，整页重绘会明显卡一下
+            var gone = logEl.querySelector('.chat-item[data-id="' + ev.id + '"]');
+            if (gone) {
+              gone.remove();
+              refreshJump();
+            } else {
+              var keepScroll = logEl.scrollTop;
+              renderAll(messages);
+              logEl.scrollTop = keepScroll;
+              refreshJump();
+            }
             refreshNotice();
           }
           break;

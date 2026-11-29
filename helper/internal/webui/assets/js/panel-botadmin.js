@@ -11,13 +11,6 @@
 
   var UI = window.UI;
 
-  function fmtTime(s) {
-    if (!s) return "—";
-    var d = new Date(s);
-    if (isNaN(d.getTime()) || d.getFullYear() < 2000) return "—";
-    return d.toLocaleString();
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -104,8 +97,8 @@
       info.append(UI.el("div", "kv", "系统：" + (b.os || "未知")));
       info.append(UI.el("div", "kv",
         "状态：" + (b.online ? (b.buffered ? "疑似掉线（缓存区）" : "在线 " + b.addr) : "离线")));
-      info.append(UI.el("div", "kv", "最近在线：" + fmtTime(b.last_seen)));
-      info.append(UI.el("div", "kv", "首次连接：" + fmtTime(b.first_seen)));
+      info.append(UI.el("div", "kv", "最近在线：" + UI.fmt.dateTime(b.last_seen)));
+      info.append(UI.el("div", "kv", "首次连接：" + UI.fmt.dateTime(b.first_seen)));
       box.append(info);
 
       var lvl = UI.section("可见等级");

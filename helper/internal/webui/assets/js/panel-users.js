@@ -8,13 +8,6 @@
 
   var UI = window.UI;
 
-  function fmtTime(s) {
-    if (!s) return "从未登录";
-    var d = new Date(s);
-    if (isNaN(d.getTime()) || d.getFullYear() < 2000) return "从未登录";
-    return d.toLocaleString();
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -179,8 +172,8 @@
 
       var info = UI.section("账号信息");
       info.append(UI.el("div", "kv", "账号：" + u.username));
-      info.append(UI.el("div", "kv", "最近登录：" + fmtTime(u.last_login_at)));
-      info.append(UI.el("div", "kv", "创建时间：" + fmtTime(u.created_at)));
+      info.append(UI.el("div", "kv", "最近登录：" + UI.fmt.dateTime(u.last_login_at, "从未登录")));
+      info.append(UI.el("div", "kv", "创建时间：" + UI.fmt.dateTime(u.created_at, "从未登录")));
       box.append(info);
 
       var sec = UI.section("角色（决定能用哪些功能）");
