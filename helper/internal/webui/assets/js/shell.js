@@ -1,7 +1,12 @@
-/* 控制台外壳：只负责三栏骨架与面板切换，不认识任何具体功能。
-   左侧导航栏由注册表生成——面板即功能是唯一事实来源。
-   外壳在登录成功后才启动（session.js 调用 startShell），
-   并按当前角色过滤掉无权访问的面板。 */
+/* 控制台外壳：只负责骨架与切换，不认识任何具体功能。
+   骨架按「机器 → 操作 → 内容」组织：
+     第一列 rail      全局功能（日志、播报、管理）——与具体机器无关
+     第二列 #machines 当前身份可见的机器（nav.js 维护）
+     第三列 #side     选中机器可执行的操作；全局功能的第二列交回面板自己
+     主区 #stage      按所选操作渲染
+   面板由注册表提供——面板即功能是唯一事实来源；按当前角色过滤。
+   机器类面板（scope: "machine"）在切换机器时按新机器重新挂载，因此
+   面板只管「当前这台机器」，不必再各自画一份机器列表。 */
 (function () {
   "use strict";
 
@@ -16,20 +21,30 @@
   var buttons = {};
   var dispose = null;
   var activeID = null;
+  var lastMachineID = null; // 最近一次打开的机器类操作：点机器时回到它
 
-  /* 当前身份能看到的面板 */
-  function visiblePanels() {
+  function visible(scope) {
     return UI.allPanels().filter(function (p) {
+      return (p.scope || "global") === scope;
+    }).filter(function (p) {
       return !p.minRole || UI.session.can(p.minRole);
     });
   }
 
-  function activate(id) {
-    var panels = visiblePanels();
-    var panel = panels.filter(function (p) { return p.id === id; })[0] || panels[0];
-    if (!panel) return;
-    if (activeID === panel.id) return;
+  function machinePanels() { return visible("machine"); }
+  function globalPanels() { return visible("global"); }
 
+  function panelByID(id) {
+    var all = machinePanels().concat(globalPanels());
+    return all.filter(function (p) { return p.id === id; })[0] || null;
+  }
+
+  function isMachinePanel(id) {
+    var p = panelByID(id);
+    return !!p && (p.scope || "global") === "machine";
+  }
+
+  function teardown() {
     if (dispose) {
       try {
         dispose();
@@ -38,21 +53,112 @@
       }
       dispose = null;
     }
+  }
 
+  /* 把「选中机器」这一层的信息同步给底部面板等功能：
+     它不依赖终端上下文，因此即使没接入终端，控制台也知道在为哪台机器服务。 */
+  function publishMachineCtx() {
+    if (!UI.ctx) return;
+    var id = UI.nav ? UI.nav.bot() : "";
+    if (!id) {
+      UI.ctx.set(null);
+      return;
+    }
+    var info = UI.nav.botInfo();
+    UI.ctx.set({
+      botID: id,
+      botName: info ? info.name : "",
+      os: info ? info.os : "",
+      ctxID: "",
+      mode: "",
+      role: "",
+      ownerName: "",
+    });
+  }
+
+  /* 第三列：这台机器能做什么 */
+  function renderOps(activePanelID) {
+    sideHead.textContent = "";
+    sideBody.textContent = "";
+
+    var id = UI.nav ? UI.nav.bot() : "";
+    var info = UI.nav ? UI.nav.botInfo() : null;
+    var head = UI.el("span", "title", "操作");
+    head.title = id ? "当前机器：" + (info && info.name ? info.name + "（" + id + "）" : id) : "尚未选择机器";
+    sideHead.append(head, UI.el("span", "grow"));
+    if (id && !info) sideHead.append(UI.el("span", "off-badge", "离线"));
+
+    var box = UI.el("div", "ops");
+    machinePanels().forEach(function (p) {
+      var row = UI.el("div", "op" + (p.id === activePanelID ? " active" : ""));
+      row.append(UI.el("span", "op-ico", p.icon || "·"));
+      var main = UI.el("div", "op-main");
+      main.append(UI.el("div", "op-name", p.name));
+      if (p.desc) main.append(UI.el("div", "op-desc", p.desc));
+      row.append(main);
+      row.title = p.name + (p.desc ? " · " + p.desc : "");
+      UI.clickable(row, function () { activate(p.id); });
+      box.append(row);
+    });
+    sideBody.append(box);
+  }
+
+  function activate(id, force) {
+    var panel = panelByID(id) || machinePanels()[0] || globalPanels()[0];
+    if (!panel) return;
+    if (!force && activeID === panel.id) return;
+
+    teardown();
     activeID = panel.id;
+    if (panel.scope === "machine") lastMachineID = panel.id;
+
     Object.keys(buttons).forEach(function (k) {
       buttons[k].classList.toggle("active", k === panel.id);
     });
-    if (UI.dock) UI.dock.setVisible(panel.id === "term");
     if (location.hash.slice(1) !== panel.id) {
       history.replaceState(null, "", "#" + panel.id);
     }
+    if (UI.dock) UI.dock.setVisible(panel.scope === "machine");
 
-    sideHead.textContent = "";
-    sideBody.textContent = "";
     stage.textContent = "";
 
+    if (panel.scope === "machine") {
+      renderOps(panel.id);
+      publishMachineCtx();
+      var cur = UI.nav ? UI.nav.botInfo() : null;
+      document.title = panel.name + (cur ? " · " + (cur.name || cur.id) : "") + " · RemoteAssist";
+      if (!UI.nav || !UI.nav.bot()) {
+        stage.append(UI.el("div", "placeholder", "请先在左侧选择一台机器"));
+        return;
+      }
+      if (!cur) {
+        stage.append(UI.el("div", "placeholder",
+          "机器 " + UI.nav.bot() + " 当前不在线，请重新选择一台机器。"));
+        return;
+      }
+      dispose = panel.mount({ stage: stage, bot: cur }) || null;
+      return;
+    }
+
+    /* 全局功能：第二列交回面板自己（日志来源、账号列表等） */
+    sideHead.textContent = "";
+    sideBody.textContent = "";
+    document.title = panel.name + " · RemoteAssist";
+    if (UI.ctx) UI.ctx.set(null);
     dispose = panel.mount({ sideHead: sideHead, sideBody: sideBody, stage: stage }) || null;
+  }
+
+  /* 机器变化：机器类操作原地换机器；在全局功能里点机器则回到上次的机器操作 */
+  function onBotChange(id, source) {
+    if (!started) return;
+    if (isMachinePanel(activeID)) {
+      activate(activeID, true);
+      return;
+    }
+    if (source === "user") {
+      var first = machinePanels()[0];
+      activate(lastMachineID || (first && first.id), true);
+    }
   }
 
   window.addEventListener("hashchange", function () {
@@ -63,13 +169,9 @@
     if (started) return;
     started = true;
 
-    /* 支持 ?bot=Bxxxx 直接跳到某台机器 */
-    var params = new URLSearchParams(location.search);
-    window.UIState = { bot: params.get("bot") || "" };
-
     rail.append(UI.el("div", "brand", "RA"));
 
-    visiblePanels().forEach(function (panel) {
+    globalPanels().forEach(function (panel) {
       var btn = UI.el("button", "rail-item");
       btn.append(UI.el("span", "ico", panel.icon), UI.el("span", null, panel.name));
       btn.title = panel.name;
@@ -95,7 +197,13 @@
     /* 底部面板（自身也有注册表，外壳同样不认识具体标签） */
     if (UI.dock) UI.dock.start();
 
-    var first = visiblePanels()[0];
+    /* 机器列表先启动：它一拿到数据就会通知外壳挂载当前操作 */
+    if (UI.nav) {
+      UI.nav.onChange(onBotChange);
+      UI.nav.start();
+    }
+
+    var first = machinePanels()[0] || globalPanels()[0];
     activate(location.hash.slice(1) || (first && first.id));
   };
 

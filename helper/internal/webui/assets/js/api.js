@@ -143,6 +143,21 @@
     return box;
   }
 
+  /* 让任意元素可点击且键盘可达（列表行用：Tab 能停、回车/空格能触发）。
+     行是 div 而不是 button，是因为行内还要放按钮/徽标，button 不能嵌套 button。 */
+  function clickable(node, fn) {
+    node.tabIndex = 0;
+    node.setAttribute("role", "button");
+    node.addEventListener("click", fn);
+    node.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fn(e);
+      }
+    });
+    return node;
+  }
+
   window.UI = window.UI || {};
   window.UI.api = api;
   window.UI.ROLES = ROLES;
@@ -152,4 +167,5 @@
   window.UI.roleSelect = roleSelect;
   window.UI.field = field;
   window.UI.section = section;
+  window.UI.clickable = clickable;
 })();

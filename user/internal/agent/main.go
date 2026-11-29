@@ -103,6 +103,7 @@ func session(cfg *core.Config, sessions *term.SessionManager) error {
 	setActiveClient(c)
 	defer setActiveClient(nil)
 	defer conn.Close()
+	defer c.Desktop.Close() // 连接结束：停抓屏/音频并释放所有卡住的键鼠
 
 	// 注册身份：服务端返回确认/分配的 userID
 	uid, err := c.Register()

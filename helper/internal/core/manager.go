@@ -88,6 +88,7 @@ func (m *Manager) Register(b *BOT) {
 		old.Conn.Close()
 		old.Log().Sys("被同 ID 的新连接取代")
 		old.CloseAllSubs("连接被取代")
+		old.CloseDesktop("连接被取代")
 		old.Log().Close()
 	}
 	m.botslog.Add(b.ID, b.NameOrDash(), b.OSOrDash(), b.Addr()) // botslog 记录连接过的主机及对应 botlog 文件名
@@ -108,6 +109,7 @@ func (m *Manager) Remove(id, reason string) {
 	m.failFilesOfBot(id) // 唤醒该 bot 未完成的文件传输
 	b.Log().Sys("下线: %s", reason)
 	b.CloseAllSubs("机器离线") // 关闭订阅通道，桥接协程据此自然退出
+	b.CloseDesktop("机器离线") // 远程桌面观看者也要断开（画面已无法继续）
 	b.Log().Close()
 	fmt.Printf("[%s] 机器下线: %s | 名称: %s | 地址: %s — %s\n",
 		time.Now().Format("15:04:05"), id, b.NameOrDash(), b.Addr(), reason)

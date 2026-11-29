@@ -39,6 +39,8 @@ type BOT struct {
 	events *EventLog // 播报历史；由 Manager.Register 注入，可为 nil
 
 	blog *logx.BotLog // 该 bot 的专属日志
+
+	desktop *Desktop // 远程桌面：画面/声音/键鼠（见 desktop.go）
 }
 
 // NewBOT 构造 BOT 对象并打开其专属 botlog
@@ -57,6 +59,7 @@ func NewBOT(id, ip string, port int, conn *websocket.Conn, logDir string) (*BOT,
 		blog:     blog,
 	}
 	b.LastBeat.Store(time.Now().UnixNano())
+	b.desktop = newDesktop(b)
 	return b, nil
 }
 

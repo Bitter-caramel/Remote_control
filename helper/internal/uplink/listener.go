@@ -162,6 +162,22 @@ func serveBot(conn *websocket.Conn, m *core.Manager, prog *logx.ProgramLog, st *
 		case protocol.TypeFilePutAck, protocol.TypeFileGetChunk:
 			// 文件传输的逐片反馈：投递给等待中的 Web 控制台传输协程
 			m.ResolveFile(&msg)
+		case protocol.TypeRDFrame:
+			// 远程桌面画面帧：不写 botlog（体积太大），直接广播给观看者
+			p, err := protocol.DecodeB64(msg.Data)
+			if err != nil {
+				continue
+			}
+			b.PushDesktopFrame(p, msg.RDWidth, msg.RDHeight, msg.RDSeq)
+		case protocol.TypeRDAudio:
+			// 远程桌面声音：只发给开启了声音的观看者
+			p, err := protocol.DecodeB64(msg.Data)
+			if err != nil {
+				continue
+			}
+			b.PushDesktopAudio(p, msg.RDSampleRate, msg.RDChannels, msg.RDSeq)
+		case protocol.TypeRDStatus:
+			b.PushDesktopStatus(msg.Err, msg.RDFPS, msg.RDKBps, msg.RDWidth, msg.RDHeight)
 		}
 	}
 }

@@ -177,7 +177,7 @@
 
   UI.registerPanel({
     id: "replay",
-    name: "命令历史回放",
+    name: "回放",
     icon: "⟲",
     order: 50,
     minRole: 3,

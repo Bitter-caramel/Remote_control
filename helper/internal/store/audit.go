@@ -23,6 +23,8 @@ const (
 	ActionReplayPolicy = "replay_policy" // 调整命令历史回放保留策略
 	ActionFilePut      = "file_put"      // 投放文件到被控端
 	ActionFileGet      = "file_get"      // 从被控端下载文件
+	ActionRDConnect    = "rd_connect"    // 接入远程桌面
+	ActionRDControl    = "rd_control"    // 取得远程桌面操控权
 )
 
 // AuditEntry 一条审计记录

@@ -38,11 +38,11 @@ body {
     sans-serif;
 }
 
-/* 三栏 + 底部面板：左边导航与机器列表占满全高；主区也占满全高。
+/* 四栏 + 底部面板：左一全局导航、左二机器列表、左三机器操作，右侧主区。
    底部面板（控制台）用绝对定位覆盖在主区上，展开/收起都不改变终端的位置和大小。 */
 #app {
   display: grid;
-  grid-template-columns: 60px 240px minmax(0, 1fr);
+  grid-template-columns: 56px 224px 168px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
   position: relative;
@@ -53,7 +53,7 @@ body {
 #rail {
   grid-column: 1;
   grid-row: 1 / 3;
-  width: 60px;
+  width: 56px;
   flex: none;
   background: var(--rail-bg);
   display: flex;
@@ -87,6 +87,14 @@ body {
   gap: 2px;
   font-size: 10px;
   font-family: inherit;
+  overflow: hidden;
+}
+
+.rail-item > span:not(.ico) {
+  max-width: 44px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rail-item:hover {
@@ -102,18 +110,144 @@ body {
   line-height: 1;
 }
 
-/* ---------- 第二列：列表面板 ---------- */
+/* ---------- 第二列：机器列表 ---------- */
 
-#side {
+#machines {
   grid-column: 2;
   grid-row: 1 / 3;
-  width: 240px;
+  width: 224px;
   flex: none;
   background: var(--side-bg);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+#mac-head {
+  height: var(--header-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+#mac-head .title {
+  font-weight: 600;
+  font-size: 15px;
+}
+#mac-head .grow {
+  flex: 1;
+}
+#mac-head .status {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+#mac-head .status.bad {
+  color: var(--danger);
+}
+
+#mac-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ---------- 第三列：当前机器的可执行操作 ---------- */
+
+#side {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  width: 168px;
+  flex: none;
+  background: var(--side-bg);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ops {
+  padding: 6px 0;
+}
+
+.op {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+}
+
+.op:hover {
+  background: var(--row-hover);
+}
+.op.active {
+  background: var(--row-active);
+  border-left-color: var(--brand);
+}
+.op .op-ico {
+  width: 16px;
+  flex: none;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.op.active .op-ico {
+  color: var(--brand);
+}
+.op .op-main {
+  min-width: 0;
+  flex: 1;
+}
+.op .op-name {
+  font-size: 13.5px;
+}
+.op .op-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 机器已离线等异常标记 */
+.off-badge {
+  flex: none;
+  font-size: 11px;
+  color: var(--danger);
+  border: 1px solid #f0c6c5;
+  border-radius: 4px;
+  padding: 0 6px;
+}
+
+/* 窄屏（笔记本小窗口）：两列导航收窄，把宽度留给主区 */
+@media (max-width: 1200px) {
+  #app {
+    grid-template-columns: 56px 196px 148px minmax(0, 1fr);
+  }
+  #machines {
+    width: 196px;
+  }
+  #side {
+    width: 148px;
+  }
+  #dock {
+    left: 400px;
+  }
+}
+
+/* 再窄一档：操作列只留名字，说明文字让位给主区 */
+@media (max-width: 960px) {
+  .op .op-desc {
+    display: none;
+  }
+  .op {
+    padding: 9px 10px;
+  }
 }
 
 #side-head {
@@ -141,7 +275,7 @@ body {
 }
 
 .row {
-  padding: 10px 12px;
+  padding: 9px 12px;
   cursor: pointer;
   border-bottom: 1px solid transparent;
   display: flex;
@@ -154,6 +288,19 @@ body {
 }
 .row.active {
   background: var(--row-active);
+}
+
+/* 键盘操作时给出明确焦点（鼠标点击不显示，避免视觉噪声） */
+.row:focus-visible,
+.op:focus-visible,
+.rail-item:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+/* 选中但已掉线的机器占位行 */
+.row.offline .row-title {
+  color: var(--muted);
 }
 .row .row-main {
   min-width: 0;
@@ -211,7 +358,7 @@ body {
 /* ---------- 主区 ---------- */
 
 #stage {
-  grid-column: 3;
+  grid-column: 4;
   grid-row: 1;
   flex: 1;
   min-width: 0;
@@ -234,19 +381,49 @@ body {
 .stage-head .title {
   font-weight: 600;
   font-size: 15px;
+  white-space: nowrap;
+  flex: none;
 }
 .stage-head .grow {
   flex: 1;
+  min-width: 0;
 }
 .stage-head .status {
   font-size: 12px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 42%;
 }
 .stage-head .status.ok {
   color: var(--brand);
 }
 .stage-head .status.bad {
   color: var(--danger);
+}
+
+/* 状态徽标：比一行灰字更容易一眼看到 */
+.badge {
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #f0fbf5;
+  color: #1d8a4e;
+  border: 1px solid #bde8cf;
+  white-space: nowrap;
+}
+.badge.warn {
+  background: #fffaf0;
+  color: #a86a00;
+  border-color: #ffe0a3;
+}
+.badge.bad {
+  background: #fdf0ef;
+  color: var(--danger);
+  border-color: #f0c6c5;
 }
 
 .stage-body {
@@ -314,6 +491,19 @@ body {
   max-width: 560px;
 }
 
+/* 两栏表单/卡片：宽屏并排、窄屏自动堆叠，避免整页只有一张卡片和大片空白。
+   minmax(min(300px,100%),1fr) 保证主区再窄也不会横向溢出。 */
+.form-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+  max-width: 1000px;
+  align-items: start;
+}
+.form-cols .section {
+  margin-bottom: 0;
+}
+
 .section {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -334,10 +524,17 @@ body {
   line-height: 1.9;
 }
 
+.kv .kv-val {
+  color: var(--text);
+}
+
 .inline {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+.inline.wrap {
+  flex-wrap: wrap;
 }
 .inline .input {
   flex: 1;
@@ -550,7 +747,7 @@ body {
 
 #dock {
   position: absolute;
-  left: 300px; /* 60px 导航 + 240px 列表，与主区左缘对齐 */
+  left: 448px; /* 56px 全局导航 + 224px 机器 + 168px 操作，与主区左缘对齐 */
   right: 0;
   bottom: 0;
   z-index: 20;
@@ -566,19 +763,22 @@ body {
   display: none;
 }
 
-/* 收起态：只留一个贴右下角的「展开」小按钮，不铺满宽度、不挡终端内容 */
+/* 收起态：只留一个贴右下角的「展开」小按钮，不铺满宽度、不挡内容。
+   做成悬浮胶囊，避免看起来像粘在页面边缘的一条内容。 */
 #dock.collapsed {
   left: auto;
+  right: 12px;
+  bottom: 12px;
   width: auto;
   background: transparent;
   border-top: 0;
   box-shadow: none;
 }
 #dock.collapsed #dock-tabs {
-  background: #fafafa;
+  background: #fff;
   border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: 6px 0 0 0;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
 }
 #dock.collapsed .dock-tab,
 #dock.collapsed .dock-grow {
@@ -826,4 +1026,93 @@ body {
   font-size: 12.5px;
   color: var(--muted);
   margin-bottom: 10px;
+}
+
+/* ---------- 远程桌面 ---------- */
+
+.rd-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.rd-toolbar .grow {
+  flex: 1;
+}
+.rd-toolbar .rd-label {
+  flex: none;
+}
+.rd-toolbar .rd-select {
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+.rd-stat {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+}
+
+/* 画布占满主区，用 object-fit 保持画面比例（黑边由 CSS 处理，
+   鼠标坐标换算时再扣掉黑边，见 panel-desktop.js 的 contentRect） */
+.rd-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: #111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.rd-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  outline: none;
+  display: block;
+  background: #111;
+}
+
+/* 操控时隐藏本地指针：被控端画面里已经画了真实指针 */
+.rd-canvas.controlling {
+  cursor: none;
+}
+
+.rd-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ccc;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  text-align: center;
+  padding: 16px;
+}
+.rd-overlay[hidden] {
+  display: none;
+}
+
+/* 隐藏的键盘承接框：canvas 无法激活输入法，键盘事件挂在它上面 */
+.rd-ime {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  z-index: -1;
 }

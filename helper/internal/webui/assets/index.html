@@ -11,7 +11,14 @@
 
 <body>
   <div id="app">
+    <!-- 第一列：全局功能（日志、播报、管理） -->
     <nav id="rail"></nav>
+    <!-- 第二列：当前身份可见的机器 -->
+    <aside id="machines">
+      <div id="mac-head"></div>
+      <div id="mac-body"></div>
+    </aside>
+    <!-- 第三列：选中机器可执行的操作（全局功能面板则自己使用这一列） -->
     <aside id="side">
       <div id="side-head"></div>
       <div id="side-body"></div>
@@ -46,12 +53,16 @@
   <script src="/js/registry.js"></script>
   <script src="/js/api.js"></script>
   <script src="/js/ctx.js"></script>
+  <script src="/js/nav.js"></script>
   <script src="/js/session.js"></script>
   <script src="/js/dock.js"></script>
   <script src="/js/panel-contexts.js"></script>
   <script src="/js/panel-console.js"></script>
   <script src="/js/tool-file.js"></script>
+  <script src="/js/panel-info.js"></script>
+  <script src="/js/panel-files.js"></script>
   <script src="/js/panel-term.js"></script>
+  <script src="/js/panel-desktop.js"></script>
   <script src="/js/panel-logs.js"></script>
   <script src="/js/panel-events.js"></script>
   <script src="/js/panel-users.js"></script>

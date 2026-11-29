@@ -119,6 +119,9 @@
     };
   }
 
+  /* 同一份表单既服务于底部「控制台」，也服务于机器操作里的「文件传输」 */
+  UI.fileTool = { mount: mount };
+
   UI.console.registerTool({
     id: "file",
     name: "文件传输",

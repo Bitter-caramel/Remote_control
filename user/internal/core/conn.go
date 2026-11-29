@@ -7,6 +7,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"remoteassist-user/internal/desktop"
 	"remoteassist-user/internal/exec"
 	"remoteassist-user/internal/sys"
 	"remoteassist-user/internal/term"
@@ -19,6 +20,7 @@ type Client struct {
 	Conn     *websocket.Conn
 	wmu      sync.Mutex           // 保护 Conn 的并发写（终端输出、心跳协程）
 	Sessions *term.SessionManager // 进程级多操作上下文（跨重连保活，由 agent 注入）
+	Desktop  *desktop.Manager     // 远程桌面：抓屏 / 声音 / 键鼠注入
 
 	// 文件传输会话：进程级，仅在 ReadLoop 单协程内访问（见 file.go）
 	filePuts map[string]*putSession
@@ -30,6 +32,7 @@ func NewClient(cfg *Config, conn *websocket.Conn) *Client {
 	return &Client{
 		cfg:      cfg,
 		Conn:     conn,
+		Desktop:  desktop.NewManager(),
 		filePuts: make(map[string]*putSession),
 		fileGets: make(map[string]*getSession),
 	}
@@ -112,6 +115,23 @@ func (c *Client) ReadLoop() {
 			c.handleFilePut(msg)
 		case protocol.TypeFileGet:
 			c.handleFileGet(msg)
+		case protocol.TypeRDStart:
+			// 远程桌面：开始/重配抓屏。抓屏与声音都在独立协程里跑，
+			// 不阻塞本读循环，终端与文件传输不受影响。
+			c.Desktop.Start(c, desktop.Options{
+				Width:   msg.RDWidth,
+				FPS:     msg.RDFPS,
+				Quality: msg.RDQuality,
+				Monitor: msg.RDMonitor,
+			})
+		case protocol.TypeRDStop:
+			c.Desktop.Stop()
+		case protocol.TypeRDAudioStart:
+			c.Desktop.StartAudio(c)
+		case protocol.TypeRDAudioStop:
+			c.Desktop.StopAudio()
+		case protocol.TypeRDInput:
+			c.Desktop.Input(msg.RDInput)
 		}
 	}
 }
