@@ -26,7 +26,9 @@ package webui
 //	见 admin.go：/api/users*、/api/bots/all、机器分级与备注
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -51,6 +53,42 @@ import (
 //go:embed assets
 var assetsFS embed.FS
 
+// serveAssets 内嵌静态资源。
+//
+// 资源编进 exe 后修改时间恒为零，http.FileServer 既不给 Last-Modified 也不给
+// ETag，浏览器每次刷新只能整包重下（xterm.js + app.css 就近 340KB）。
+// 这里用「全部资源内容的哈希」当 ETag：同一次构建内所有文件共用一个版本号，
+// 重新编译后整包失效；配合 no-cache，刷新时走 304，不再重传正文。
+func serveAssets(fsys fs.FS) http.Handler {
+	stamp := assetStamp(fsys)
+	files := http.FileServer(http.FS(fsys))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"`+stamp+`"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
+}
+
+// assetStamp 按路径排序后把内嵌资源整体哈希成 16 位十六进制串。
+func assetStamp(fsys fs.FS) string {
+	sum := sha256.New()
+	// fs.WalkDir 保证按字典序遍历，同一份资源每次构建得到同一个值
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		sum.Write([]byte(p))
+		sum.Write([]byte{0})
+		sum.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(sum.Sum(nil))[:16]
+}
+
 // Server Web 控制台
 type Server struct {
 	m        *core.Manager
@@ -74,7 +112,7 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 		prog.Error("Web 控制台静态资源不可用: %v", err)
 		return s
 	}
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.Handle("/", serveAssets(static))
 
 	// 登录态
 	mux.HandleFunc("POST /api/login", s.handleLogin)

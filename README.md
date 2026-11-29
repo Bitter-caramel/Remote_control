@@ -407,13 +407,14 @@ Remote_control/
 **运行期自动生成的目录与文件**（均不入库）
 
 ```
-helper 进程的当前工作目录/
+<helper.exe 所在目录>/            ← 可用环境变量 RA_HOME 改到别处
 ├── logs/
 │   ├── program.log               # 程序运行日志（INFO + ERROR）
 │   ├── agent_endpoint.json       # 本地 CLI/Agent 接入点（地址 + 随机令牌），退出时删除
 │   ├── helper.key                # 会话令牌签名密钥（首次启动生成，权限 0600，敏感！）
 │   ├── bots.log                  # 所有连接过的主机：时间 | botID | 名称 | 系统 | 地址 | botlog
 │   └── botlogs/<botID>.log       # 每台机器的专属日志（完整终端录像 + [AGENT] 审计行）
+├── files/<fileID>                # 聊天室上传的文件（文件名即 file_id，仅登录用户可读）
 └── （CLI 自动向上/向 bin 目录旁查找 logs/agent_endpoint.json）
 
 user 进程的当前工作目录/
@@ -423,8 +424,9 @@ user 进程的当前工作目录/
 > 持久化数据（账号、机器等级、会话、审计、操作上下文、聊天室消息）**不在 `logs/` 下**，
 > 而在 PostgreSQL 里：默认连本机 `5432` 的 `remoteassist` 库，可用环境变量 `RA_PG_DSN` 覆盖。
 
-> 注意：日志目录 `logs/`、`config.json`、Shell 的初始工作目录等**相对路径均以进程的当前工作目录为基准**。
-> 双击运行时工作目录一般等于 exe 所在目录；若通过计划任务 / 服务方式启动，需注意工作目录可能不同。
+> 注意：helper 的 `logs/` 与 `files/` 固定按 **exe 所在目录**解析（`RA_HOME` 可覆盖），
+> 与启动时的工作目录无关，避免双击 / 计划任务启动时数据目录不一致。
+> user 端的 `config.json` 仍按进程当前工作目录生成。
 
 ---
 

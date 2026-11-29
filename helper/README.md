@@ -157,14 +157,14 @@ ipconfig | Select-String "IPv4"
 
 ### 2. 把监听端口改成你想要的（可选）
 
-编辑 `main.go`：
+不用改代码，启动前设置环境变量即可：
 
-```go
-const (
-    ListenAddr = ":8080"   // ← 改成你想要的端口，例如 ":9000"
-    LogDir     = "logs"
-)
+```powershell
+$env:RA_LISTEN=':9000'; .\helper.exe
 ```
+
+`RA_HOME` 可以把 `logs/` 与 `files/` 换到别的目录（默认跟随 `helper.exe` 所在目录），
+`RA_PG_DSN` 用于换数据库连接串。三者都在 `helper/internal/app/main.go` 顶部有注释说明。
 
 改完重新编译即可。
 

@@ -33,13 +33,30 @@ import (
 	"remoteassist-helper/logx"
 )
 
-// 服务端固定配置
+// 服务端固定配置（路径均相对「运行数据目录」，见 homeDir）
 const (
 	ListenAddr = ":8080"      // 对外监听端口（Web 控制台与用户端接入共用）
 	LogDir     = "logs"       // 日志目录（program.log / bots.log / botlogs/<botID>.log）
 	FilesDir   = "files"      // 聊天室文件目录（文件名即 file_id，仅登录用户可读）
 	KeyFile    = "helper.key" // 令牌签名密钥文件名（权限 0600）
 )
+
+// homeDir 运行数据根目录：默认是 helper.exe 所在目录，可用环境变量 RA_HOME 覆盖。
+// 固定按 exe 位置解析，双击、计划任务、从任意目录启动都会落到同一份 logs/ 与 files/；
+// 早先用相对路径时会随工作目录漂移，换个目录启动就看不到旧的聊天图片了。
+func homeDir() string {
+	if v := os.Getenv("RA_HOME"); v != "" {
+		return v
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
+}
 
 // Run 协助者服务端主入口（由 cmd/helper 调用）
 func Run() {
@@ -57,14 +74,20 @@ func Run() {
 	// 控制台切到 UTF-8，保证 bot 回显中的中文在传统 cmd 窗口也能正常显示
 	term.EnableUTF8Console()
 
+	// 运行数据目录：固定按 exe 所在目录算，避免「从不同目录启动 → logs/files 分裂」。
+	// 用 RA_HOME 可以显式指定（开发时 go run 到临时目录，或想集中存放到别处）。
+	dataDir := homeDir()
+	logDir := filepath.Join(dataDir, LogDir)
+	filesDir := filepath.Join(dataDir, FilesDir)
+
 	// 初始化三类日志
-	prog, err := logx.NewProgramLog(LogDir)
+	prog, err := logx.NewProgramLog(logDir)
 	if err != nil {
 		fmt.Println("初始化 programlog 失败:", err)
 		return
 	}
 	defer prog.Close()
-	botslog := logx.NewBotsLog(LogDir)
+	botslog := logx.NewBotsLog(logDir)
 
 	// PostgreSQL：账号与权限、机器等级、登录会话、审计、聊天室。
 	// 连接串用环境变量 RA_PG_DSN 覆盖，默认连本机 docker 容器 ra-pg。
@@ -83,7 +106,7 @@ func Run() {
 
 	// 令牌签名密钥：首次启动自动生成，之后必须保持不变，
 	// 否则所有已登录用户的令牌会立刻失效
-	key, err := auth.LoadOrCreateKey(filepath.Join(LogDir, KeyFile))
+	key, err := auth.LoadOrCreateKey(filepath.Join(logDir, KeyFile))
 	if err != nil {
 		prog.Error("加载签名密钥失败: %v", err)
 		fatalWait("加载签名密钥失败：%v", err)
@@ -98,13 +121,13 @@ func Run() {
 		return
 	}
 	startSessionJanitor(st, prog)
-	startChatJanitor(st, prog)
+	startChatJanitor(st, prog, filesDir)
 
 	// bots 管理器（bots 列表 + 缓存区列表）
-	m := core.NewManager(LogDir, prog, botslog)
+	m := core.NewManager(logDir, prog, botslog)
 
 	// 本地 IPC：终端窗口与 CLI/Agent 通过它桥接到对应 bot
-	ipcSrv, err := ipc.NewServer(m, LogDir)
+	ipcSrv, err := ipc.NewServer(m, logDir)
 	if err != nil {
 		prog.Error("启动本地终端接入服务失败: %v", err)
 		fmt.Println("启动本地终端接入服务失败:", err)
@@ -137,7 +160,7 @@ func Run() {
 	// 一个端口两套服务：/ws 给被控端接入，其余路径是 Web 控制台（需登录）
 	mux := http.NewServeMux()
 	mux.Handle("/ws", uplink.Handler(m, prog, st))
-	webui.Register(mux, m, prog, st, authenticator, FilesDir)
+	webui.Register(mux, m, prog, st, authenticator, filesDir)
 	go uplink.Serve(ln, webui.SecurityHeaders(mux), prog)
 
 	fmt.Printf("[%s] Web 控制台已就绪: http://<本机IP>%s/  （同网段设备用浏览器访问，需登录）\n",
@@ -199,7 +222,7 @@ func startSessionJanitor(st *store.Store, prog *logx.ProgramLog) {
 // startChatJanitor 定期清理聊天室历史，避免表无限增长。
 // 只保留最新 chatKeep 条、且不超过 chatMaxAge，公告不做特殊保留（见 store.PruneChat）；
 // 被清理的文件消息还要把磁盘上的文件一起删掉，否则 files 目录只增不减。
-func startChatJanitor(st *store.Store, prog *logx.ProgramLog) {
+func startChatJanitor(st *store.Store, prog *logx.ProgramLog, filesDir string) {
 	const (
 		interval  = 6 * time.Hour
 		keep      = 5000
@@ -216,7 +239,7 @@ func startChatJanitor(st *store.Store, prog *logx.ProgramLog) {
 				prog.Info("已清理 %d 条聊天室历史消息", n)
 			}
 			for _, fid := range files {
-				if err := os.Remove(filepath.Join(FilesDir, fid)); err != nil && !os.IsNotExist(err) {
+				if err := os.Remove(filepath.Join(filesDir, fid)); err != nil && !os.IsNotExist(err) {
 					prog.Error("删除聊天室文件 %s 失败: %v", fid, err)
 				}
 			}

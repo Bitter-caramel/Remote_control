@@ -33,9 +33,18 @@ func NewListener(addr string) (net.Listener, error) {
 
 // Serve 在已绑定的 listener 上阻塞地提供 HTTP 服务。
 // 路由表由调用方组装（/ws 是用户端接入，其余为 Web 控制台等）。
+//
+// 超时只设「读请求头」和「空闲」两项：慢速发头可以拖住协程，必须挡；
+// 而读写正文的整段超时会误伤 50MB 文件上传/下载与终端、桌面的长连接，
+// 所以 ReadTimeout / WriteTimeout 保持关闭（升级为 WebSocket 后 gorilla 会清掉截止时间）。
 func Serve(ln net.Listener, h http.Handler, prog *logx.ProgramLog) {
 	prog.Info("开始监听 %s (IPv4)", ln.Addr().String())
-	if err := http.Serve(ln, h); err != nil && err != http.ErrServerClosed {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		prog.Error("监听服务异常退出: %v", err)
 		fmt.Printf("监听服务异常退出: %v\n", err)
 	}
