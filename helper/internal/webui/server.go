@@ -100,6 +100,9 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("POST /api/ctx/grants/{id}/revoke", a.RequireAuth(http.HandlerFunc(s.handleCtxRevoke)))
 	mux.Handle("POST /api/me/watch-default", a.RequireAuth(http.HandlerFunc(s.handleWatchDefault)))
 	mux.Handle("GET /api/me/contexts", a.RequireAuth(http.HandlerFunc(s.handleMyContexts)))
+	// 自己的资料与口令（设置面板用，见 me_api.go）
+	mux.Handle("POST /api/me/profile", a.RequireAuth(http.HandlerFunc(s.handleProfile)))
+	mux.Handle("POST /api/me/password", a.RequireAuth(http.HandlerFunc(s.handlePassword)))
 
 	// 文件传输等插件功能（features/*）：从注册表统一挂载，新增功能不改这里
 	feat.MountAll(feat.Deps{M: m, Prog: prog, St: st, Auth: a}, mux)

@@ -20,6 +20,8 @@ const (
 	ActionCtxGrant     = "ctx_grant"     // 主动授权（未经申请）
 	ActionCtxRevoke    = "ctx_revoke"    // 收回授权
 	ActionWatchDefault = "watch_default" // 设置用户级「默认可看」
+	ActionProfile      = "profile"       // 修改自己的显示名
+	ActionSelfPassword = "self_password" // 修改自己的口令
 	ActionReplayPolicy = "replay_policy" // 调整命令历史回放保留策略
 	ActionFilePut      = "file_put"      // 投放文件到被控端
 	ActionFileGet      = "file_get"      // 从被控端下载文件

@@ -99,6 +99,11 @@
     setWatchDefault: (on) => request("POST", "/api/me/watch-default", { on: !!on }),
     /* 我拥有的全部上下文（跨机器，含离线机器） */
     myContexts: () => request("GET", "/api/me/contexts"),
+    /* 自己的资料与口令（设置面板） */
+    setProfile: (displayName) =>
+      request("POST", "/api/me/profile", { display_name: displayName }),
+    changePassword: (oldPassword, newPassword) =>
+      request("POST", "/api/me/password", { old_password: oldPassword, new_password: newPassword }),
 
     /* 命令历史回放保留策略（管理员） */
     replaySettings: () => request("GET", "/api/replay/settings"),
@@ -227,8 +232,38 @@
     return box;
   }
 
+  /* 本机界面偏好：只存浏览器，不涉及账号权限，也不会上传。
+     统一放在一个 JSON 里，避免 localStorage 被十几个零散 key 塞满。 */
+  var PREFS_KEY = "ra.prefs";
+
+  function readPrefs() {
+    try {
+      var raw = localStorage.getItem(PREFS_KEY);
+      return raw ? JSON.parse(raw) || {} : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  var prefs = {
+    get: function (key, dflt) {
+      var obj = readPrefs();
+      return obj[key] === undefined ? dflt : obj[key];
+    },
+    set: function (key, val) {
+      try {
+        var obj = readPrefs();
+        obj[key] = val;
+        localStorage.setItem(PREFS_KEY, JSON.stringify(obj));
+      } catch (e) {
+        /* 隐私模式下写不进去：本次会话内不生效，不打断用户操作 */
+      }
+    },
+  };
+
   window.UI = window.UI || {};
   window.UI.api = api;
+  window.UI.prefs = prefs;
   window.UI.ROLES = ROLES;
   window.UI.b64encode = b64encode;
   window.UI.b64decode = b64decode;

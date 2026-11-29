@@ -73,7 +73,8 @@
 
   function paintBadge() {
     if (!UI.badge) return;
-    UI.badge.set("chat", unread, {
+    /* 「设置」里可以关掉红点；关掉只是不提示，未读仍然照常计数 */
+    UI.badge.set("chat", UI.prefs.get("chatBadge", true) !== false ? unread : 0, {
       hot: hot,
       title: hot ? "有人@你" : "",
     });
@@ -249,6 +250,7 @@
     onEvent: onEvent,
     onStatus: onStatus,
     markRead: markRead,
+    repaint: paintBadge, // 设置里改了「红点开关」后立刻重画
   };
 
   /* 同一账号在另一个标签页里读了消息：这里跟着清零，避免这个标签页一直亮着红点 */

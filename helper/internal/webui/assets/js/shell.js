@@ -246,8 +246,10 @@
     /* 通知不依赖面板的功能（如聊天实时通道）可以开始工作了 */
     document.dispatchEvent(new CustomEvent("ra:ready"));
 
+    /* 打开时落到哪：地址里的 #面板 优先，其次是「设置」里保存的默认面板 */
     var first = machinePanels()[0] || globalPanels()[0];
-    activate(location.hash.slice(1) || (first && first.id));
+    var start = location.hash.slice(1) || UI.prefs.get("startPanel", "") || (first && first.id);
+    activate(start);
     return true;
   };
 
