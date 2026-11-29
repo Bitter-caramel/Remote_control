@@ -467,6 +467,15 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
+	/* 会话失效（改口令 / 被踢下线 / 过期）后这条长连接也要断；
+	   4001 是与前端的约定：收到就弹回登录页，而不是继续重连。 */
+	stopWatch := feat.WatchSession(func() bool { return s.auth.Valid(id.SID) }, func() {
+		_ = conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(4001, "登录状态已失效"), time.Now().Add(time.Second))
+		_ = conn.Close()
+	})
+	defer stopWatch()
+
 	b := s.m.Get(botID)
 	if b == nil {
 		_ = conn.WriteJSON(wsOutput{Type: "error", Text: "机器不在线: " + botID})

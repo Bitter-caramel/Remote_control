@@ -325,11 +325,16 @@
         }
       };
 
-      sock.onclose = function () {
+      sock.onclose = function (ev) {
         if (disposed || ws !== sock) return;
         ws = null;
         hideBanner();
         mode = "observer";
+        /* 4001 = 服务端发现会话失效：回登录页，别让人对着「重连」反复点 */
+        if (ev && ev.code === 4001) {
+          UI.session.expired();
+          return;
+        }
         setStatus("连接已断开", "bad");
         if (!curCtx) return;
         /* 断线后不必重新选机器：同一个上下文直接重连即可 */

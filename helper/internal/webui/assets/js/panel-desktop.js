@@ -492,13 +492,19 @@
         }
       };
 
-      sock.onclose = function () {
+      sock.onclose = function (ev) {
         if (disposed || ws !== sock) return;
         ws = null;
         selfControl = false;
         holderName = "";
         releaseLocalInput();
         overlay.hidden = false;
+        /* 4001 = 服务端发现会话失效：回登录页，别让人对着「重连」反复点 */
+        if (ev && ev.code === 4001) {
+          updateCtrlUI();
+          UI.session.expired();
+          return;
+        }
         /* 断线后不必回机器页重新点一遍：同一个机器直接重连即可 */
         showOverlay("与 " + currentBotID + " 的连接已断开。", {
           label: "重连",

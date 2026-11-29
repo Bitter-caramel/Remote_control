@@ -206,9 +206,15 @@
       try { ev = JSON.parse(e.data); } catch (err) { return; }
       handle(ev);
     };
-    ws.onclose = function () {
+    ws.onclose = function (ev) {
       ws = null;
       if (stopped) return;
+      /* 4001 = 服务端发现会话失效：停止重连，直接回登录页 */
+      if (ev && ev.code === 4001) {
+        stopped = true;
+        if (window.UI && window.UI.session) window.UI.session.expired();
+        return;
+      }
       setStatus("closed");
       var wait = Math.min(1000 * Math.pow(2, retry++), 8000);
       retryTimer = setTimeout(connect, wait);
