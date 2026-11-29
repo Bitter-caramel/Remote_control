@@ -154,6 +154,7 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("GET /api/bots/all", a.RequireAdmin(http.HandlerFunc(s.handleBotsAll)))
 	mux.Handle("POST /api/bots/{id}/min-role", a.RequireAdmin(http.HandlerFunc(s.handleBotMinRole)))
 	mux.Handle("POST /api/bots/{id}/note", a.RequireAdmin(http.HandlerFunc(s.handleBotNote)))
+	mux.Handle("POST /api/bots/{id}/token-reset", a.RequireAdmin(http.HandlerFunc(s.handleBotTokenReset)))
 
 	// 账号管理（仅管理员）
 	mux.Handle("GET /api/users", a.RequireAdmin(http.HandlerFunc(s.handleUserList)))

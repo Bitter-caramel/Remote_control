@@ -22,7 +22,7 @@ user/
 │   │   ├── main.go             #     读/建 config → 主动连接 → 注册 → 心跳 → 转发终端 + 自动重连
 │   │   └── daemon.go           #     start/stop/status 三个入口的薄转接（避免 agent ↔ daemon 成环）
 │   ├── core/                   #   连接与身份
-│   │   ├── config.go           #     config.json：server_addr / user_id / name
+│   │   ├── config.go           #     config.json：server_addr / user_id / name / token
 │   │   ├── conn.go             #     建立 WebSocket、注册（上报系统与名称）、消息收发
 │   │   ├── heartbeat.go        #     周期心跳
 │   │   └── file.go             #     文件传输（被控端侧）：file_put 逐片写盘 / file_get 逐片读回
@@ -53,11 +53,14 @@ user/
 {
   "server_addr": "协助者的IP:端口",
   "user_id": "",
-  "name": ""
+  "name": "",
+  "token": ""
 }
 ```
 
 - `user_id` 在首次连接成功后由协助者端自动分配并写入，之后固定不变；
+- `token` 是**注册令牌**，与 `user_id` 一起由协助者端首次下发并自动写回；之后每次上线都要带上，
+  否则服务端会拒绝接入（提示「注册令牌不匹配」）。不要手动修改或删除它；
 - `name` 是**本机自定义名称**（如"财务室-电脑"），可随时自行填写，协助端会显示；留空则只显示 botID。
 
 ---
@@ -114,9 +117,11 @@ GOOS=windows GOARCH=amd64 go build -o user.exe ./cmd/user
 {
   "server_addr": "192.168.1.100:8080",
   "user_id": "",
-  "name": "财务室-电脑"
+  "name": "财务室-电脑",
+  "token": ""
 }
 ```
+（`user_id` 与 `token` 首次连上后会自动填好，不用手动改。）
 
 - 同一局域网：填协助者的**内网 IP**（例如 `192.168.1.100:8080`）
 - 跨公网：填协助者的**公网 IP** 或内网穿透地址

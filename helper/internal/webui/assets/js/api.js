@@ -175,6 +175,9 @@
       request("POST", "/api/bots/" + encodeURIComponent(id) + "/min-role", { min_role: minRole }),
     setBotNote: (id, note) =>
       request("POST", "/api/bots/" + encodeURIComponent(id) + "/note", { note: note }),
+    /* 重置机器的接入令牌：那台机器下次上线会重新绑定（config.json 丢失时用） */
+    resetBotToken: (id) =>
+      request("POST", "/api/bots/" + encodeURIComponent(id) + "/token-reset", {}),
 
     /* 账号管理（管理员） */
     users: () => request("GET", "/api/users"),

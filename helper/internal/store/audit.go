@@ -4,32 +4,33 @@ import "time"
 
 // 审计动作常量
 const (
-	ActionLogin        = "login"         // 登录
-	ActionLoginFailed  = "login_failed"  // 登录失败（含未知账号）
-	ActionLogout       = "logout"        // 登出
-	ActionUserCreate   = "user_create"   // 新建账号
-	ActionUserRole     = "user_role"     // 调整角色
-	ActionUserPassword = "user_password" // 重置口令
-	ActionUserDisabled = "user_disabled" // 启用/停用
-	ActionUserDelete   = "user_delete"   // 删除账号
-	ActionBotMinRole   = "bot_min_role"  // 调整机器可见等级
-	ActionBotNote      = "bot_note"      // 修改机器备注
-	ActionCtxOpen      = "ctx_open"      // 打开/创建操作上下文
-	ActionCtxRequest   = "ctx_request"   // 发起观看/接续申请
-	ActionCtxAnswer    = "ctx_answer"    // 同意/拒绝申请
-	ActionCtxGrant     = "ctx_grant"     // 主动授权（未经申请）
-	ActionCtxRevoke    = "ctx_revoke"    // 收回授权
-	ActionWatchDefault = "watch_default" // 设置用户级「默认可看」
-	ActionProfile      = "profile"       // 修改自己的显示名
-	ActionSelfPassword = "self_password" // 修改自己的口令
-	ActionReplayPolicy = "replay_policy" // 调整命令历史回放保留策略
-	ActionFilePut      = "file_put"      // 投放文件到被控端
-	ActionFileGet      = "file_get"      // 从被控端下载文件
-	ActionRDConnect    = "rd_connect"    // 接入远程桌面
-	ActionRDControl    = "rd_control"    // 取得远程桌面操控权
-	ActionChatAlert    = "chat_alert"    // 在聊天室发布告警
-	ActionChatNotice   = "chat_notice"   // 在聊天室发布公告
-	ActionChatFile     = "chat_file"     // 在聊天室上传文件
+	ActionLogin         = "login"           // 登录
+	ActionLoginFailed   = "login_failed"    // 登录失败（含未知账号）
+	ActionLogout        = "logout"          // 登出
+	ActionUserCreate    = "user_create"     // 新建账号
+	ActionUserRole      = "user_role"       // 调整角色
+	ActionUserPassword  = "user_password"   // 重置口令
+	ActionUserDisabled  = "user_disabled"   // 启用/停用
+	ActionUserDelete    = "user_delete"     // 删除账号
+	ActionBotMinRole    = "bot_min_role"    // 调整机器可见等级
+	ActionBotNote       = "bot_note"        // 修改机器备注
+	ActionBotTokenReset = "bot_token_reset" // 重置机器注册令牌
+	ActionCtxOpen       = "ctx_open"        // 打开/创建操作上下文
+	ActionCtxRequest    = "ctx_request"     // 发起观看/接续申请
+	ActionCtxAnswer     = "ctx_answer"      // 同意/拒绝申请
+	ActionCtxGrant      = "ctx_grant"       // 主动授权（未经申请）
+	ActionCtxRevoke     = "ctx_revoke"      // 收回授权
+	ActionWatchDefault  = "watch_default"   // 设置用户级「默认可看」
+	ActionProfile       = "profile"         // 修改自己的显示名
+	ActionSelfPassword  = "self_password"   // 修改自己的口令
+	ActionReplayPolicy  = "replay_policy"   // 调整命令历史回放保留策略
+	ActionFilePut       = "file_put"        // 投放文件到被控端
+	ActionFileGet       = "file_get"        // 从被控端下载文件
+	ActionRDConnect     = "rd_connect"      // 接入远程桌面
+	ActionRDControl     = "rd_control"      // 取得远程桌面操控权
+	ActionChatAlert     = "chat_alert"      // 在聊天室发布告警
+	ActionChatNotice    = "chat_notice"     // 在聊天室发布公告
+	ActionChatFile      = "chat_file"       // 在聊天室上传文件
 )
 
 // AuditEntry 一条审计记录

@@ -32,7 +32,8 @@ const (
 // 并新增回放保留策略表 replay_settings。
 // v4：迁移到 PostgreSQL，并新增运维聊天室 chat_messages。
 // v5：聊天室支持文件消息（chat_messages 新增 file_* 列）。
-const schemaVersion = 5
+// v6：机器表新增注册令牌（bots.token），被控端上线必须带令牌。
+const schemaVersion = 6
 
 // DefaultDSN 默认连接串：本机 PG（由 docker 容器 ra-pg 提供）。
 // 生产/换库时用环境变量 RA_PG_DSN 覆盖。

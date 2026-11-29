@@ -37,9 +37,15 @@ CREATE TABLE IF NOT EXISTS bots (
     os         TEXT    NOT NULL DEFAULT '',
     min_role   INTEGER NOT NULL DEFAULT 2,
     note       TEXT    NOT NULL DEFAULT '',
+    token      TEXT    NOT NULL DEFAULT '',
     first_seen BIGINT  NOT NULL,
     last_seen  BIGINT  NOT NULL
 );
+
+-- 老库补列（v6）：机器注册令牌。
+-- 首次注册时由服务端下发、被控端存进 config.json，之后每次上线都要带上，
+-- 防止只知道 botID 的人冒充这台机器接收指令。空串表示还没绑定（老数据）。
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS token TEXT NOT NULL DEFAULT '';
 
 -- 登录会话。JWT 只携带 sid，真正的有效期与撤销状态以本表为准：
 -- 登出写 revoked_at，改密码/改权限/停用账号则 users.token_version + 1。

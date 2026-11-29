@@ -124,6 +124,34 @@ func (s *Store) SetBotNote(id, note string) error {
 	return s.execAffecting(`UPDATE bots SET note = $1 WHERE id = $2`, note, id)
 }
 
+// BotToken 取机器的注册令牌。未登记过、或老数据还没绑定时返回空串（不报错），
+// 调用方据此决定「首次绑定」还是「校验」。
+func (s *Store) BotToken(id string) (string, error) {
+	var tok string
+	err := s.db.QueryRow(`SELECT token FROM bots WHERE id = $1`, id).Scan(&tok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// SetBotToken 绑定/轮换机器注册令牌（只写入非空值，避免误清空）
+func (s *Store) SetBotToken(id, token string) error {
+	if token == "" {
+		return errors.New("注册令牌不能为空")
+	}
+	return s.execAffecting(`UPDATE bots SET token = $1 WHERE id = $2`, token, id)
+}
+
+// ClearBotToken 清空机器注册令牌：该机器下次上线时重新绑定并保存新令牌。
+// 用于 config.json 被删、令牌泄漏或怀疑有人冒用的场景（仅管理员可触发）。
+func (s *Store) ClearBotToken(id string) error {
+	return s.execAffecting(`UPDATE bots SET token = '' WHERE id = $1`, id)
+}
+
 // DeleteBot 删除机器记录（仅从列表移除，botlog 文件仍保留）
 func (s *Store) DeleteBot(id string) error {
 	return s.execAffecting(`DELETE FROM bots WHERE id = $1`, id)

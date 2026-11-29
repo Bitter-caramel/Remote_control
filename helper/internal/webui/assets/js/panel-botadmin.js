@@ -137,6 +137,23 @@
       noteSec.append(noteRow);
       box.append(noteSec);
 
+      /* 接入令牌：平时不用管。被控端 config.json 丢失、或怀疑有人冒用这个 botID 时才重置；
+         重置后该机器会被断开，下次上线重新绑定并保存新令牌。 */
+      var tokSec = UI.section("接入令牌");
+      var tokBtn = UI.el("button", "primary-btn", "重置接入令牌");
+      tokBtn.addEventListener("click", function () {
+        if (!window.confirm("重置 " + b.id + " 的接入令牌？\n" +
+          "该机器会被立即断开，下次上线重新绑定新令牌；\n" +
+          "重置到它上线之间的空档，知道 botID 的人可能抢先占用。")) return;
+        act(tokBtn, function () { return UI.api.resetBotToken(b.id); },
+          "已重置，等待该机器重新上线");
+      });
+      tokSec.append(tokBtn);
+      tokSec.append(UI.el("div", "tip",
+        "被控端把注册令牌保存在本地 config.json，丢失后会被服务端拒绝接入。" +
+        "重置只清空服务端记录，机器下次上线会自动绑定并写回新令牌。"));
+      box.append(tokSec);
+
       return box;
     }
 

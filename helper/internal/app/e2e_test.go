@@ -431,3 +431,65 @@ func TestCLIFlow(t *testing.T) {
 		t.Errorf("botlog 缺少 Agent 审计:\n%s", bl)
 	}
 }
+
+// regBotOnce 用一个给定的 botID 与令牌发一次注册，返回连接与应答（不做断言）。
+func regBotOnce(t *testing.T, url, botID, token string) (*websocket.Conn, protocol.Message) {
+	t.Helper()
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("拨号失败: %v", err)
+	}
+	if err := conn.WriteJSON(protocol.Message{
+		Type:   protocol.TypeRegister,
+		UserID: botID,
+		Token:  token,
+		Name:   "token-test",
+		OS:     "test/os (1.0)",
+	}); err != nil {
+		t.Fatalf("发送注册失败: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var ack protocol.Message
+	_ = conn.ReadJSON(&ack) // 被拒绝时服务端也会先回一帧带 Err 的应答
+	return conn, ack
+}
+
+// TestBotRegisterToken 机器注册令牌：首次下发、之后必须带对，
+// 否则只看得到 botID 的人就能顶替这台机器。
+func TestBotRegisterToken(t *testing.T) {
+	dir := t.TempDir()
+	prog, err := logx.NewProgramLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = prog.Close() })
+	m := core.NewManager(dir, prog, logx.NewBotsLog(dir))
+	ts := newTestServer(t, m, prog)
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+
+	// 1) 首次上线：分配 botID 并下发令牌
+	conn1, ack1 := regBotOnce(t, url, "", "")
+	defer conn1.Close()
+	if ack1.UserID == "" || ack1.Token == "" {
+		t.Fatalf("首次注册应分配 ID 并下发令牌: %+v", ack1)
+	}
+	botID, token := ack1.UserID, ack1.Token
+	waitOnline(t, m, botID)
+
+	// 2) 用错误令牌冒充同一台机器：必须被拒绝，真正的机器保持在线
+	conn2, ack2 := regBotOnce(t, url, botID, "deadbeef")
+	defer conn2.Close()
+	if ack2.Err == "" {
+		t.Fatalf("错误令牌不应通过注册: %+v", ack2)
+	}
+	if m.Get(botID) == nil {
+		t.Fatal("错误令牌不应踢掉在线机器")
+	}
+
+	// 3) 带正确令牌重连：通过，并沿用同一个 botID
+	conn3, ack3 := regBotOnce(t, url, botID, token)
+	defer conn3.Close()
+	if ack3.Err != "" || ack3.UserID != botID {
+		t.Fatalf("正确令牌应通过注册: %+v", ack3)
+	}
+}

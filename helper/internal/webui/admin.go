@@ -310,6 +310,26 @@ func (s *Server) handleBotNote(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
+// handleBotTokenReset POST /api/bots/{id}/token-reset
+//
+// 清空机器注册令牌：那台机器下次上线会重新绑定并保存新令牌。
+// 用于 config.json 丢失、令牌泄漏或怀疑有人冒用该 botID 的场景。
+func (s *Server) handleBotTokenReset(w http.ResponseWriter, r *http.Request) {
+	me, _ := auth.FromContext(r.Context())
+	botID := r.PathValue("id")
+	if err := s.st.ClearBotToken(botID); err != nil {
+		s.botErr(w, botID, err)
+		return
+	}
+	// 已建立的连接是之前凭旧令牌认证的，一并断开，让新令牌立刻生效
+	if b := s.m.Get(botID); b != nil {
+		s.m.Remove(botID, "管理员重置了接入令牌")
+	}
+	s.audit(me, r, store.ActionBotTokenReset, botID, "清空注册令牌")
+	s.prog.Info("账号 %s 重置了机器 %s 的注册令牌", me.Username, botID)
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
 func (s *Server) botErr(w http.ResponseWriter, botID string, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "机器不存在: "+botID)

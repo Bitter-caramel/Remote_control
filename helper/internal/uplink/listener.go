@@ -4,6 +4,9 @@ package uplink
 // 每个连接进来后升级为 WebSocket，登记到 core.Manager，并转入独立协程读循环。
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -72,11 +75,44 @@ func serveBot(conn *websocket.Conn, m *core.Manager, prog *logx.ProgramLog, st *
 		return
 	}
 
-	// 2. 确定 botID：首次上线（无 userID）则分配一个；老用户沿用其上报的 userID
+	// 2. 确定 botID 并校验注册令牌。
+	//    首次上线（无 userID）分配新 ID 并下发令牌；老机器必须带上令牌，
+	//    否则任何能看到 botID 的人都能顶替它，截获运维人员敲进去的命令。
 	id := reg.UserID
+	issued := ""
 	if id == "" {
 		id = m.AllocID()
+		if issued = newBotToken(); issued == "" {
+			prog.Error("生成注册令牌失败：系统随机源不可用")
+			conn.Close()
+			return
+		}
+	} else {
+		cur, tokErr := st.BotToken(id)
+		if tokErr != nil {
+			prog.Error("读取机器 %s 的注册令牌失败: %v", id, tokErr)
+			conn.Close()
+			return
+		}
+		switch {
+		case cur == "":
+			// 升级前登记、还没绑定令牌的老机器：这次上线顺手绑定
+			if issued = newBotToken(); issued == "" {
+				prog.Error("生成注册令牌失败：系统随机源不可用")
+				conn.Close()
+				return
+			}
+		case !secureEqual(cur, reg.Token):
+			prog.Info("拒绝机器 %s 注册：令牌不匹配，来源 %s", id, conn.RemoteAddr())
+			_ = conn.WriteJSON(&protocol.Message{
+				Type: protocol.TypeRegisterAck,
+				Err:  "注册令牌不匹配：请恢复该机器本地 config.json，或由管理员重置后重装被控端",
+			})
+			conn.Close()
+			return
+		}
 	}
+
 	ra, ok := conn.RemoteAddr().(*net.TCPAddr)
 	if !ok {
 		prog.Error("无法识别的来源地址: %v", conn.RemoteAddr())
@@ -92,19 +128,28 @@ func serveBot(conn *websocket.Conn, m *core.Manager, prog *logx.ProgramLog, st *
 	b.Name = reg.Name
 	b.OS = reg.OS
 
-	// 3. 应答注册结果（新机器把 botID 保存到本地 config）
-	if err := b.Send(&protocol.Message{Type: protocol.TypeRegisterAck, UserID: id}); err != nil {
+	// 3. 上线登记：先落库（新机器按默认等级登记，老机器保留管理员设定的等级），
+	// 再进 bots 列表、写 botslog。令牌必须在应答之前落库：否则客户端存了令牌、
+	// 库里却没有，下次上线会被自己拒绝。
+	if err := st.UpsertBot(id, b.Name, b.OS); err != nil {
+		prog.Error("机器 %s 登记到数据库失败: %v", id, err)
+	} else if issued != "" {
+		if err := st.SetBotToken(id, issued); err != nil {
+			prog.Error("保存机器 %s 的注册令牌失败: %v", id, err)
+			issued = "" // 没存进库就别下发给客户端，避免两边不一致
+		}
+	}
+
+	// 4. 应答注册结果（新机器把 botID 与注册令牌一起保存到本地 config）
+	if err := b.Send(&protocol.Message{
+		Type: protocol.TypeRegisterAck, UserID: id, Token: issued,
+	}); err != nil {
 		prog.Error("向 %s 发送注册应答失败: %v", id, err)
 		b.Log().Close()
 		conn.Close()
 		return
 	}
 
-	// 4. 上线登记：先落库（新机器按默认等级登记，老机器保留管理员设定的等级），
-	// 再进 bots 列表、写 botslog
-	if err := st.UpsertBot(id, b.Name, b.OS); err != nil {
-		prog.Error("机器 %s 登记到数据库失败: %v", id, err)
-	}
 	m.Register(b)
 	b.Log().Sys("上线 %s 名称=%s 系统=%s", b.Addr(), b.NameOrDash(), b.OSOrDash())
 	fmt.Printf("[%s] 机器上线: %s | 名称: %s | 系统: %s | 地址: %s\n",
@@ -199,4 +244,18 @@ func appendSegment(buf, p []byte) []byte {
 		buf = append([]byte(nil), buf[len(buf)-store.SegmentLimit:]...)
 	}
 	return buf
+}
+
+// newBotToken 生成机器注册令牌（16 字节随机数的 hex），只下发给对应被控端。
+func newBotToken() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(buf)
+}
+
+// secureEqual 恒定时间比较令牌，避免通过响应时间逐字节猜。
+func secureEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }

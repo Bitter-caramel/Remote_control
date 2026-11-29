@@ -11,6 +11,7 @@ type Config struct {
 	ServerAddr string `json:"server_addr"` // 协助者服务器的 IP 和端口（提前写入）
 	UserID     string `json:"user_id"`     // 首次上线后由服务端分配并保存
 	Name       string `json:"name"`        // 本机自定义名称，可自行填写（如"财务室-电脑"）；留空则协助端只显示 botID
+	Token      string `json:"token"`       // 首次上线由服务端下发的注册令牌；丢失后需重新安装才能接回原机器
 }
 
 // defaultServerAddr 协助者服务器的地址，发布前提前写入。

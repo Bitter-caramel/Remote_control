@@ -92,6 +92,7 @@ type Message struct {
 	Rows     int    `json:"rows,omitempty"`     // resize：行数
 	OS       string `json:"os,omitempty"`       // register：被控机系统信息（如 windows/amd64 (10.0.26200)）
 	Name     string `json:"name,omitempty"`     // register：被控机自定义名称（用户在 config.json 里填写）
+	Token    string `json:"token,omitempty"`    // register/register_ack：机器注册令牌（首次上线由服务端下发并保存）
 
 	CtxID string `json:"ctxID,omitempty"` // 操作上下文 ID：终端类消息（input/output/resize/open…）必备
 	Seq   int    `json:"seq,omitempty"`   // ctx_seg_end：段序号；ctx_open：新建 shell 的起始段序号（续接历史，跨重启不回绕）

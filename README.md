@@ -62,7 +62,8 @@ Go 程序（两个独立 Go module）组成：
   目录、库里只存消息与元数据；图片（png/jpeg/gif/webp/bmp）可在浏览器直接预览并带一年期
   浏览器缓存，其它类型强制下载后查看；撤回或历史清理时磁盘文件一并删除。
 - **唯一身份识别**：机器首次上线由操控端分配一个 `botID`（如 `B0fe9f554`）并保存到被控端本地
-  `config.json`，之后靠它识别身份，重连后仍是同一台机器。
+  `config.json`，之后靠它识别身份，重连后仍是同一台机器；同时下发一个注册令牌（`token`），
+  之后每次上线都要带上，只有知道 `botID` 无法冒充该机器。
 - **完整操作留痕**：每台机器有专属日志 `botlogs/<botID>.log`，保存完整终端录像（命令 + 回显）。
 - **心跳保活 + 优雅下线**：心跳仅用于探活、不写日志；被控端主动退出时会发送下线通知包。
 
@@ -296,7 +297,9 @@ Go 程序（两个独立 Go module）组成：
   `GET|POST|DELETE /api/users*` 等用户与机器管理接口，以及 `GET|POST /api/replay/settings`
   （命令历史回放策略）；文件传输由功能插件注册：`GET|POST /api/bots/{id}/file`（下载 / 投放）；
 - 终端 WebSocket 的 `CheckOrigin` 只放行**同源**来源（无 Origin 的非浏览器客户端放行）；
-  被控端接入的 `/ws` 仍保持宽松（被控端凭 `userID` 自称身份，无鉴权）。
+  被控端接入的 `/ws` 会校验注册令牌（首次上线由服务端下发，见 `config.json` 的 `token`），
+  只知道 `botID` 无法冒充机器；但令牌本身也是明文传输，能被嗅探到，所以只防「猜 ID」不防中间人。
+  令牌丢失或被怀疑泄漏时，管理员可在【机器管理 → 接入令牌】里重置，该机器下次上线会重新绑定。
 
 **本地 IPC 的安全设计（`ipc/server.go`）**
 
@@ -383,7 +386,7 @@ Remote_control/
     │   │   ├── main.go           #     Run()：读/建 config、信号处理、自动重连循环
     │   │   └── daemon.go         #     daemon 三入口的薄转接（避免 agent ↔ daemon 成环）
     │   ├── core/                 #   连接与身份
-    │   │   ├── config.go         #     config.json：server_addr / user_id / name
+    │   │   ├── config.go         #     config.json：server_addr / user_id / name / token
     │   │   ├── conn.go           #     Client、Dial、注册、读循环、一次性命令分发
     │   │   └── heartbeat.go      #     周期心跳
     │   ├── term/                 #   多操作上下文 shell（每用户一条操作线）
@@ -418,7 +421,7 @@ Remote_control/
 └── （CLI 自动向上/向 bin 目录旁查找 logs/agent_endpoint.json）
 
 user 进程的当前工作目录/
-└── config.json                   # {"server_addr":"...", "user_id":"Bxxxxxxxx", "name":"自定义名称"}
+└── config.json                   # {"server_addr":"...", "user_id":"Bxxxxxxxx", "name":"自定义名称", "token":"..."}
 ```
 
 > 持久化数据（账号、机器等级、会话、审计、操作上下文、聊天室消息）**不在 `logs/` 下**，
@@ -553,7 +556,8 @@ go test ./... -v
 {
   "server_addr": "10.158.128.48:8080",
   "user_id": "B0fe9f554",
-  "name": "财务室-电脑"
+  "name": "财务室-电脑",
+  "token": "3f9c…（首次上线自动写入，勿手改）"
 }
 ```
 
@@ -562,6 +566,7 @@ go test ./... -v
 | `server_addr` | string | 操控端的 `IP:端口`。局域网填内网 IP，跨公网填公网 IP 或内网穿透地址 |
 | `user_id` | string | 身份标识（与操控端的 `botID` 是同一个东西）。首次上线由操控端分配并写回本地，之后固定不变；为空表示首次上线 |
 | `name` | string | **本机自定义名称**，手动填写即可（不需要程序支持任何设置功能）；协助端的上线提示、`bots` 列表、`-cli list` 均会显示。留空则只显示 botID |
+| `token` | string | **注册令牌**，首次上线由操控端随 `user_id` 一起下发并自动写回，之后每次上线都要带上；删掉会导致接不回原机器（服务端会重新下发，但原 `botID` 下的日志与上下文历史会对不上） |
 
 其他相关常量（需改代码后重新编译）：
 

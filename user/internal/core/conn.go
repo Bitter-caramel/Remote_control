@@ -55,27 +55,35 @@ func (c *Client) Send(msg *protocol.Message) error {
 	return c.Conn.WriteJSON(msg)
 }
 
-// Register 发起注册：把 config 里的 userID 写入请求（首次为空），
-// 服务端返回确认/分配的 userID。
-func (c *Client) Register() (string, error) {
+// Register 发起注册：把 config 里的 userID 与注册令牌写入请求（首次都为空），
+// 服务端返回确认/分配的 userID，以及首次上线时下发的令牌。
+func (c *Client) Register() (uid, token string, err error) {
 	if err := c.Send(&protocol.Message{
 		Type:   protocol.TypeRegister,
 		UserID: c.cfg.UserID,
+		Token:  c.cfg.Token,
 		OS:     sys.DetectOS(),
 		Name:   c.cfg.Name,
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.Conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var ack protocol.Message
 	if err := c.Conn.ReadJSON(&ack); err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.Conn.SetReadDeadline(time.Time{})
-	if ack.Type != protocol.TypeRegisterAck || ack.UserID == "" {
-		return "", errors.New("注册响应异常")
+	if ack.Type != protocol.TypeRegisterAck {
+		return "", "", errors.New("注册响应异常")
 	}
-	return ack.UserID, nil
+	// 服务端明确拒绝（令牌不匹配等）：把原因原样交给上层打印，别报"响应异常"
+	if ack.Err != "" {
+		return "", "", errors.New(ack.Err)
+	}
+	if ack.UserID == "" {
+		return "", "", errors.New("注册响应异常")
+	}
+	return ack.UserID, ack.Token, nil
 }
 
 // ReadLoop 阻塞式读循环：把协助者的消息按 CtxID 分发到对应操作上下文的 shell，

@@ -105,18 +105,27 @@ func session(cfg *core.Config, sessions *term.SessionManager) error {
 	defer conn.Close()
 	defer c.Desktop.Close() // 连接结束：停抓屏/音频并释放所有卡住的键鼠
 
-	// 注册身份：服务端返回确认/分配的 userID
-	uid, err := c.Register()
+	// 注册身份：服务端返回确认/分配的 userID，首次上线还会下发注册令牌
+	uid, token, err := c.Register()
 	if err != nil {
 		return fmt.Errorf("注册失败: %w", err)
 	}
+	changed := false
 	if uid != cfg.UserID {
 		// 首次上线：把服务端分配的 botID/userID 保存到本地 config
 		cfg.UserID = uid
-		if err := cfg.Save(); err != nil {
-			return fmt.Errorf("保存 userID 失败: %w", err)
-		}
+		changed = true
 		fmt.Println("已获取 userID:", uid)
+	}
+	if token != "" && token != cfg.Token {
+		// 令牌只在首次绑定/重置后下发一次，拿到就存盘，之后每次上线都要带上
+		cfg.Token = token
+		changed = true
+	}
+	if changed {
+		if err := cfg.Save(); err != nil {
+			return fmt.Errorf("保存身份信息失败: %w", err)
+		}
 	}
 
 	// 注册成功后才把输出通道指向本连接；之后重连会换成新连接。
