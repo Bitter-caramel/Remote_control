@@ -219,6 +219,24 @@ func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 	if limit > chatPageMax {
 		limit = chatPageMax
 	}
+	// 搜索模式：只按关键字查历史，与 before/after 互斥
+	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
+		if before > 0 || after > 0 {
+			writeError(w, http.StatusBadRequest, "搜索时不能同时使用 before/after")
+			return
+		}
+		if utf8.RuneCountInString(kw) > 64 {
+			writeError(w, http.StatusBadRequest, "搜索关键字过长")
+			return
+		}
+		list, err := s.st.SearchChat(kw, limit)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "搜索消息失败: "+err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"messages": list, "query": kw})
+		return
+	}
 	var (
 		list []store.ChatMessage
 		err  error

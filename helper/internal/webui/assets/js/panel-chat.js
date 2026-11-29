@@ -12,6 +12,7 @@
 
   var UI = window.UI;
   var PAGE = 50;
+  var SEARCH_LIMIT = 200; // 搜索最多返回最近 200 条匹配
   var MAX_LEN = 2000;
   var GROUP_GAP = 5 * 60 * 1000; // 同一个人 5 分钟内的连续发言合并显示
 
@@ -79,6 +80,7 @@
     var tipTimer = null;
     var offEvent = null;   // 取消订阅实时事件
     var offStatus = null;  // 取消订阅连接状态
+    var searching = false; // 搜索模式：消息区显示历史搜索结果
 
     /* ---------- 骨架 ---------- */
 
@@ -105,7 +107,19 @@
     moreWrap.hidden = true;
 
     var body = UI.el("div", "chat-body");
-    body.append(noticeEl, logEl, jumpBtn);
+
+    /* 搜索：回车在历史里找，结果直接替换消息区；
+       搜索期间实时消息只在内存里累积，退出搜索后一次性补齐。 */
+    var searchBar = UI.el("div", "chat-searchbar");
+    var searchInput = UI.el("input", "input");
+    searchInput.placeholder = "搜索聊天记录，回车开始（Esc 退出）";
+    searchInput.title = "在当前保留的聊天记录里按关键字搜索";
+    var searchInfo = UI.el("span", "chat-search-info", "");
+    var searchExit = UI.el("button", "icon-btn", "返回实时");
+    searchExit.hidden = true;
+    searchBar.append(searchInput, searchInfo, UI.el("span", "grow"), searchExit);
+
+    body.append(noticeEl, searchBar, logEl, jumpBtn);
 
     /* 输入区 */
     var modeBar = UI.el("div", "chat-compose-tools");
@@ -265,6 +279,10 @@
 
     // 「回到最新」：离底部较远时才出现，避免和正常滚动抢注意力
     function refreshJump() {
+      if (searching) {
+        jumpBtn.hidden = true; // 搜索结果不是实时消息，不提供「回到最新」
+        return;
+      }
       jumpBtn.hidden = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 240;
     }
 
@@ -417,6 +435,7 @@
       var prev = messages.length ? messages[messages.length - 1] : null;
       var stick = nearBottom() || (m.user_id && m.user_id === me.userID) || m.kind === "alert";
       messages.push(m);
+      if (searching) return; // 搜索期间只累积，不打乱结果列表
       if (emptyEl.parentNode) emptyEl.remove();
 
       var sep = timeSeparator(prev && prev.at, m.at);
@@ -463,6 +482,75 @@
       scrollBottom();
       markLoadedRead();
     }
+
+    /* ---------- 搜索聊天记录 ---------- */
+
+    function renderSearch(list) {
+      logEl.textContent = "";
+      if (!list || list.length === 0) {
+        logEl.append(UI.el("div", "chat-empty", "没有匹配的消息，换个关键字试试。"));
+        return;
+      }
+      var frag = document.createDocumentFragment();
+      var prev = null;
+      list.forEach(function (m) {
+        var sep = timeSeparator(prev && prev.at, m.at);
+        if (sep) frag.append(sep);
+        frag.append(makeItem(m, prev));
+        prev = m;
+      });
+      logEl.append(frag);
+      logEl.scrollTop = 0; // 结果按时间正序，从最早的一条看起
+    }
+
+    async function doSearch() {
+      var kw = searchInput.value.trim();
+      if (!kw) {
+        exitSearch();
+        return;
+      }
+      searching = true;
+      searchExit.hidden = false;
+      jumpBtn.hidden = true;
+      searchInfo.className = "chat-search-info";
+      searchInfo.textContent = "搜索中…";
+      var res;
+      try {
+        res = await UI.api.chatMessages({ q: kw, limit: SEARCH_LIMIT });
+      } catch (e) {
+        if (disposed || !searching) return;
+        searchInfo.className = "chat-search-info bad";
+        searchInfo.textContent = "搜索失败：" + e.message;
+        return;
+      }
+      if (disposed || !searching) return;
+      var list = (res && res.messages) || [];
+      searchInfo.className = "chat-search-info";
+      searchInfo.textContent = "找到 " + list.length + " 条" +
+        (list.length >= SEARCH_LIMIT ? "（只显示最近 " + SEARCH_LIMIT + " 条）" : "");
+      renderSearch(list);
+    }
+
+    /* 退出搜索：消息区回到实时列表，把搜索期间累积的新消息一并补上 */
+    function exitSearch() {
+      if (!searching && !searchInput.value) return;
+      searching = false;
+      searchInput.value = "";
+      searchExit.hidden = true;
+      searchInfo.textContent = "";
+      renderAll(messages);
+    }
+
+    searchInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        doSearch();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        exitSearch();
+      }
+    });
+    searchExit.addEventListener("click", exitSearch);
 
     function setNotice(m) {
       // 公告条出现/消失会改变日志区高度；原先贴着底部的话要补回底部，

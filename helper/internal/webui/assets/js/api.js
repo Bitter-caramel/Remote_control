@@ -115,6 +115,7 @@
       const q = ["limit=" + (p.limit || 50)];
       if (p.before) q.push("before=" + encodeURIComponent(p.before));
       if (p.after) q.push("after=" + encodeURIComponent(p.after));
+      if (p.q) q.push("q=" + encodeURIComponent(p.q));
       return request("GET", "/api/chat/messages?" + q.join("&"));
     },
     chatNotice: () => request("GET", "/api/chat/notice"),

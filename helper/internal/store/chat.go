@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -114,6 +115,39 @@ func (s *Store) ListChat(beforeID int64, limit int) ([]ChatMessage, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, nil
+}
+
+// SearchChat 按关键字搜索最近的消息（不区分大小写的包含匹配），时间正序返回。
+// 只服务控制台的「搜索聊天记录」，不参与 before/after 分页。
+func (s *Store) SearchChat(keyword string, limit int) ([]ChatMessage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	// 用户输入的 % _ \ 按普通字符处理，否则一个 "%" 就能搜出全部消息
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(keyword)
+	rows, err := s.db.Query(`SELECT `+chatCols+` FROM chat_messages
+		WHERE body ILIKE $1 ESCAPE '\' ORDER BY id DESC LIMIT $2`, "%"+esc+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]ChatMessage, 0, limit)
+	for rows.Next() {
+		m, err := scanChat(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 倒序取的是最近 N 条，界面按时间正序展示
 	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
 		list[i], list[j] = list[j], list[i]
 	}
