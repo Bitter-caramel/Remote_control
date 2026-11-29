@@ -1969,6 +1969,32 @@ input[type="checkbox"] {
   padding: 8px 10px;
 }
 
+#login-card .field > .pass-row {
+  flex: 1;
+}
+
+.pass-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pass-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pass-row .icon-btn {
+  flex: none;
+}
+
+.login-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--fg-mute);
+  text-align: center;
+}
+
 #login-submit {
   margin-top: 12px;
   border: 0;
@@ -2045,5 +2071,35 @@ input[type="checkbox"] {
   }
   .op {
     padding: 9px 10px;
+  }
+}
+
+/* 平板/小窗口：第一列只留图标（悬停有完整名称），两列导航再收一档，
+   把宽度还给主区——否则终端与桌面画面会被挤成一条缝 */
+@media (max-width: 900px) {
+  :root {
+    --rail-w: 48px;
+    --mac-w: 168px;
+    --ops-w: 124px;
+  }
+  #rail .brand {
+    width: 30px;
+    height: 30px;
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .rail-item {
+    width: 40px;
+    padding: 9px 0;
+  }
+  .rail-item > .rail-label {
+    display: none;
+  }
+  .rail-badge {
+    top: 3px;
+    right: 0;
+  }
+  .row {
+    padding: 8px 10px;
   }
 }

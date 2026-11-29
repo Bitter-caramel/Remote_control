@@ -17,6 +17,37 @@
   var passInput = document.getElementById("login-pass");
   var msgEl = document.getElementById("login-msg");
   var submitBtn = document.getElementById("login-submit");
+  var toggleBtn = document.getElementById("login-toggle");
+
+  /* 只记账号名，密码永远不落地：下次打开省得再想自己叫什么 */
+  var REMEMBER_KEY = "ra.login.user";
+
+  function recallUser() {
+    try {
+      return localStorage.getItem(REMEMBER_KEY) || "";
+    } catch (e) {
+      return ""; // 隐私模式下 localStorage 不可用
+    }
+  }
+
+  function rememberUser(name) {
+    try {
+      if (name) localStorage.setItem(REMEMBER_KEY, name);
+      else localStorage.removeItem(REMEMBER_KEY);
+    } catch (e) {
+      /* 存不进去也不影响登录 */
+    }
+  }
+
+  if (toggleBtn && passInput) {
+    toggleBtn.addEventListener("click", function () {
+      var show = passInput.type === "password";
+      passInput.type = show ? "text" : "password";
+      toggleBtn.textContent = show ? "隐藏" : "显示";
+      toggleBtn.title = show ? "隐藏密码" : "显示密码";
+      passInput.focus();
+    });
+  }
 
   function roleName(role) {
     var hit = UI.ROLES.filter(function (r) { return r.value === role; })[0];
@@ -43,6 +74,7 @@
   function showLogin(message) {
     if (mask) mask.hidden = false;
     setMsg(message);
+    if (userInput && !userInput.value) userInput.value = recallUser();
     if (passInput) {
       passInput.value = "";
       passInput.focus();
@@ -66,7 +98,9 @@
       setBusy(true);
       setMsg("");
       try {
-        applyUser(await UI.api.login(userInput.value.trim(), passInput.value));
+        var name = userInput.value.trim();
+        applyUser(await UI.api.login(name, passInput.value));
+        rememberUser(name);
         hideLogin();
         /* 外壳已启动说明这是会话失效后的重新登录：旧面板、旧连接都还在，
            原地接着用会看到上一个账号的残留数据，因此整体刷新重来。 */
