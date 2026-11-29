@@ -107,7 +107,68 @@
     btn.title = btn.dataset.name + " · " + (st.title || st.n + " 条未读");
   }
 
-  /* 第二列：这台机器能做什么 */
+  /* ---------- 就地切换机器 ----------
+     机器页也能换机器，但多机运维时「终端 → 切换 → 机器页 → 终端」太啰嗦；
+     操作列头的「切换」直接弹一个列表，换完仍在当前操作里。 */
+  var switcher = null;
+
+  function closeSwitcher() {
+    if (!switcher) return;
+    switcher.remove();
+    switcher = null;
+  }
+
+  function openSwitcher(anchor) {
+    if (switcher) {
+      closeSwitcher(); // 再点一次 = 收起
+      return;
+    }
+    var list = UI.nav ? UI.nav.list() : [];
+    var curID = UI.nav ? UI.nav.bot() : "";
+
+    var pop = UI.el("div", "machine-pop");
+    list.forEach(function (b) {
+      var row = UI.el("div", "machine-pop-item" + (b.id === curID ? " active" : ""));
+      row.append(
+        UI.el("div", "machine-pop-name", b.name || b.id),
+        UI.el("div", "machine-pop-sub", b.id + (b.buffered ? " · 心跳异常" : " · 在线"))
+      );
+      UI.clickable(row, function () {
+        closeSwitcher();
+        if (b.id === curID) return;
+        /* 非 silent：外壳收到 user 事件后会用新机器重挂当前这个操作面板 */
+        UI.nav.select(b.id);
+      });
+      pop.append(row);
+    });
+    if (list.length === 0) {
+      pop.append(UI.el("div", "machine-pop-empty", "没有机器在线。"));
+    }
+    var all = UI.el("button", "icon-btn machine-pop-all", "打开机器列表…");
+    all.addEventListener("click", function () {
+      closeSwitcher();
+      location.hash = "#machines";
+    });
+    pop.append(all);
+
+    document.body.append(pop);
+    var r = anchor.getBoundingClientRect();
+    var left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8);
+    pop.style.left = Math.max(8, left) + "px";
+    pop.style.top = r.bottom + 6 + "px";
+    switcher = pop;
+  }
+
+  /* 点空白处或按 Esc 收起 */
+  document.addEventListener("click", function (e) {
+    if (!switcher || switcher.contains(e.target)) return;
+    closeSwitcher();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeSwitcher();
+  });
+
+  /* 第三列：这台机器能做什么 */
   function renderOps(activePanelID) {
     sideHead.textContent = "";
     sideBody.textContent = "";
@@ -119,8 +180,11 @@
       ? "当前机器：" + (info && info.name ? info.name + "（" + id + "）" : id)
       : "尚未选择机器";
     var switchBtn = UI.el("button", "icon-btn", "切换");
-    switchBtn.title = "回到机器列表，换一台机器";
-    switchBtn.addEventListener("click", function () { location.hash = "#machines"; });
+    switchBtn.title = "就地换一台机器，当前操作不变";
+    switchBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation(); // 别让「点空白关闭」立刻把它关掉
+      openSwitcher(switchBtn);
+    });
     sideHead.append(head, UI.el("span", "grow"));
     if (id && !info) sideHead.append(UI.el("span", "off-badge", "离线"));
     sideHead.append(switchBtn);
@@ -145,6 +209,7 @@
     if (!panel) return;
     if (!force && activeID === panel.id) return;
 
+    closeSwitcher();
     teardown();
     activeID = panel.id;
     if (panel.scope === "machine") lastMachineID = panel.id;
