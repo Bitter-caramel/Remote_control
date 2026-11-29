@@ -35,7 +35,17 @@
     var grid = UI.el("div", "machine-grid");
     var body = UI.el("div", "stage-body machine-body");
     body.append(grid);
-    stage.append(head, body);
+
+    /* 机器一多，扫卡片就不现实了：输入即过滤，Esc 清空 */
+    var toolbar = UI.el("div", "stage-toolbar");
+    var searchInput = UI.el("input", "input");
+    searchInput.placeholder = "搜索机器名 / botID / 系统 / 地址（Esc 清空）";
+    searchInput.title = "输入即过滤";
+    var searchTimer = null;
+    var keyword = "";
+    toolbar.append(searchInput, UI.el("span", "grow"));
+
+    stage.append(head, toolbar, body);
 
     var refreshBtn = UI.el("button", "icon-btn", "刷新");
     refreshBtn.title = "重新拉取机器列表";
@@ -61,13 +71,15 @@
     }
 
     function card(b) {
-      var box = UI.el("div", "machine-card" + (b.buffered ? " weak" : ""));
+      var isCur = !!UI.nav && UI.nav.bot() === b.id;
+      var box = UI.el("div",
+        "machine-card" + (b.buffered ? " weak" : "") + (isCur ? " current" : ""));
       var top = UI.el("div", "machine-top");
       var name = UI.el("div", "machine-name", b.name || b.id);
       name.title = b.name ? b.name + "（" + b.id + "）" : b.id;
+      top.append(UI.el("span", "dot" + (b.buffered ? " warn" : "")), name);
+      if (isCur) top.append(UI.el("span", "badge", "当前"));
       top.append(
-        UI.el("span", "dot" + (b.buffered ? " warn" : "")),
-        name,
         UI.el("span", "grow"),
         UI.el("span", "badge" + (b.buffered ? " warn" : ""), b.buffered ? "心跳异常" : "在线")
       );
@@ -95,26 +107,41 @@
     }
 
     function render() {
-      var list = UI.nav ? UI.nav.list() : [];
-      var weak = list.filter(function (b) { return b.buffered; }).length;
-      var ctxs = list.reduce(function (n, b) { return n + (b.ctx_count || 0); }, 0);
+      var all = UI.nav ? UI.nav.list() : [];
+      var needle = keyword.toLowerCase();
+      var list = keyword ? all.filter(function (b) {
+        var hay = [b.name || "", b.id, b.os || "", b.addr || ""].join(" ").toLowerCase();
+        return hay.indexOf(needle) !== -1;
+      }) : all;
+      var weak = all.filter(function (b) { return b.buffered; }).length;
+      var ctxs = all.reduce(function (n, b) { return n + (b.ctx_count || 0); }, 0);
 
-      statusEl.textContent = list.length + " 台在线";
+      statusEl.textContent = keyword
+        ? "匹配 " + list.length + " / " + all.length + " 台"
+        : all.length + " 台在线";
       statusEl.className = "status";
 
       summary.textContent = "";
       summary.append(
         UI.el("div", "side-note-title", "当前可见"),
         UI.el("div", "side-note-text",
-          list.length + " 台机器 · 弱网 " + weak + " 台 · 活跃上下文 " + ctxs + " 条")
+          all.length + " 台机器 · 弱网 " + weak + " 台 · 活跃上下文 " + ctxs + " 条")
       );
 
       grid.textContent = "";
-      if (list.length === 0) {
+      if (all.length === 0) {
         grid.append(UI.empty({
           icon: "server",
           title: "没有机器在线",
           hint: "在被控机上运行 user.exe 接入后，它会出现在这里。",
+        }));
+        return;
+      }
+      if (list.length === 0) {
+        grid.append(UI.empty({
+          icon: "server",
+          title: "没有匹配的机器",
+          hint: "换个机器名、botID 或系统名试试；Esc 可清空搜索。",
         }));
         return;
       }
@@ -124,8 +151,24 @@
     render();
     var off = UI.nav ? UI.nav.onList(render) : function () {};
 
+    searchInput.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        keyword = searchInput.value.trim();
+        render();
+      }, 120);
+    });
+    searchInput.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      searchInput.value = "";
+      keyword = "";
+      render();
+    });
+
     return function dispose() {
       off();
+      clearTimeout(searchTimer);
     };
   }
 

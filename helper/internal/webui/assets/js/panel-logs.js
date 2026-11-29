@@ -33,8 +33,8 @@
     head.append(titleEl, UI.el("span", "grow"), statusEl);
 
     /* 工具条：过滤 + 暂停。刷新仍放在左列，和「切换来源」是一组动作 */
-    var toolbar = UI.el("div", "log-toolbar");
-    var filterInput = UI.el("input", "input log-filter");
+    var toolbar = UI.el("div", "stage-toolbar");
+    var filterInput = UI.el("input", "input");
     filterInput.placeholder = "过滤关键字（Esc 清空）";
     filterInput.title = "只显示包含该关键字的行，不区分大小写";
     var filterTimer = null;
