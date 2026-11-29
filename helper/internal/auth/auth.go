@@ -52,9 +52,10 @@ func (i *Identity) IsAdmin() bool { return i.Role >= store.RoleAdmin }
 
 // Authenticator 登录鉴权器：签发/校验令牌，并解析请求身份
 type Authenticator struct {
-	st  *store.Store
-	key []byte // JWT 签名密钥（与口令哈希无关）
-	ttl time.Duration
+	st      *store.Store
+	key     []byte // JWT 签名密钥（与口令哈希无关）
+	ttl     time.Duration
+	limiter *loginLimiter // 登录失败限速（见 limit.go）
 }
 
 // New 构造鉴权器；ttl <= 0 时使用 SessionTTL
@@ -62,7 +63,7 @@ func New(st *store.Store, key []byte, ttl time.Duration) *Authenticator {
 	if ttl <= 0 {
 		ttl = SessionTTL
 	}
-	return &Authenticator{st: st, key: key, ttl: ttl}
+	return &Authenticator{st: st, key: key, ttl: ttl, limiter: newLoginLimiter()}
 }
 
 // Store 数据层（webui 需要读账号列表与机器等级）
@@ -73,23 +74,35 @@ func (a *Authenticator) TTL() time.Duration { return a.ttl }
 
 // Login 校验账号口令，登记会话并签发令牌。
 // 口令永远不会写进令牌——令牌里只有会话 ID 与账号 ID。
+//
+// 失败次数受 limit.go 的限速约束：连续失败过多时直接拒绝，
+// 不再继续做慢哈希，免得一次爆破把 CPU 也拖垮。
 func (a *Authenticator) Login(username, password, ip, ua string) (string, *Identity, error) {
+	now := time.Now()
+	accountKey, sourceKey := loginKeys(username, ip)
+	if wait := a.limiter.locked(accountKey, sourceKey, now); wait > 0 {
+		return "", nil, lockError(wait)
+	}
+
 	acct, err := a.st.AccountByUsername(username)
 	if err != nil {
 		_, _ = Derive(password, dummySalt, DefaultIterations) // 对齐耗时
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrBadCredentials
 	}
 	if acct.Disabled {
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrDisabled
 	}
 	if !Verify(password, acct.Salt, acct.PasswordHash, acct.Iterations) {
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrBadCredentials
 	}
+	a.limiter.reset(accountKey, sourceKey)
 
-	now := time.Now()
 	sid, err := newSID()
 	if err != nil {
 		return "", nil, err

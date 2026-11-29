@@ -148,9 +148,19 @@ func (h *chatHub) peers() []chatPeer {
 }
 
 // broadcast 向所有在线连接推送一个事件
+// broadcast 广播给所有在线连接。
+// 写失败的连接说明对端已经走了：直接移出集合并关闭，
+// 否则每次广播都要在一个死连接上等 10 秒写超时。
 func (h *chatHub) broadcast(ev chatEvent) {
+	var dead []*chatClient
 	for _, c := range h.snapshot() {
-		_ = c.writeJSON(ev)
+		if err := c.writeJSON(ev); err != nil {
+			dead = append(dead, c)
+		}
+	}
+	for _, c := range dead {
+		h.remove(c)
+		_ = c.conn.Close()
 	}
 }
 

@@ -125,6 +125,23 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	return s
 }
 
+// SecurityHeaders 给控制台响应统一加上安全头。
+// 前端资源全部内嵌在同源里，没有外链，所以 CSP 可以收得很紧：
+// 只允许同源脚本与样式、data: 图片（登录页的 favicon）以及 ws/wss 连接。
+func SecurityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:; connect-src 'self' ws: wss:; " +
+		"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // sameOrigin 收紧 WebSocket 的跨站限制：
 // 非浏览器的 WebSocket 客户端不带 Origin（放行），带 Origin 的必须与请求同源。
 func (s *Server) sameOrigin(r *http.Request) bool {
@@ -183,8 +200,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, id, err := s.auth.Login(in.Username, in.Password, ip, r.UserAgent())
 	if err != nil {
 		status := http.StatusUnauthorized
-		if errors.Is(err, auth.ErrDisabled) {
+		switch {
+		case errors.Is(err, auth.ErrDisabled):
 			status = http.StatusForbidden
+		case errors.Is(err, auth.ErrTooManyAttempts):
+			status = http.StatusTooManyRequests
 		}
 		s.prog.Info("登录失败: 账号=%s IP=%s 原因=%s",
 			store.NormalizeUsername(in.Username), ip, err.Error())

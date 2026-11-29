@@ -137,7 +137,7 @@ func Run() {
 	mux := http.NewServeMux()
 	mux.Handle("/ws", uplink.Handler(m, prog, st))
 	webui.Register(mux, m, prog, st, authenticator)
-	go uplink.Serve(ln, mux, prog)
+	go uplink.Serve(ln, webui.SecurityHeaders(mux), prog)
 
 	fmt.Printf("[%s] Web 控制台已就绪: http://<本机IP>%s/  （同网段设备用浏览器访问，需登录）\n",
 		time.Now().Format("15:04:05"), ln.Addr().String())
