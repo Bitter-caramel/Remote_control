@@ -84,6 +84,28 @@
     return box;
   }
 
+  /* 导航角标：功能自己决定要不要提示未读，外壳只负责画数字。
+     badges 记「面板 ID → {n, hot, title}」；面板可能比外壳先上报，
+     所以先把状态存下来，按钮建好时再补画。 */
+  var badges = {};
+
+  function paintBadge(id) {
+    var btn = buttons[id];
+    if (!btn) return;
+    var box = btn.querySelector(".rail-badge");
+    if (!box) return;
+    var st = badges[id];
+    var on = !!(st && st.n > 0);
+    box.hidden = !on;
+    if (!on) {
+      if (btn.dataset.name) btn.title = btn.dataset.name;
+      return;
+    }
+    box.textContent = st.n > 99 ? "99+" : String(st.n);
+    box.classList.toggle("hot", !!st.hot);
+    btn.title = btn.dataset.name + " · " + (st.title || st.n + " 条未读");
+  }
+
   /* 第三列：这台机器能做什么 */
   function renderOps(activePanelID) {
     sideHead.textContent = "";
@@ -188,18 +210,22 @@
 
     globalPanels().forEach(function (panel) {
       var btn = UI.el("button", "rail-item");
-      btn.append(panelIcon(panel.icon, "ico"), UI.el("span", null, panel.name));
+      btn.dataset.name = panel.name;
+      var badge = UI.el("span", "rail-badge");
+      badge.hidden = true;
+      btn.append(panelIcon(panel.icon, "ico"), badge, UI.el("span", "rail-label", panel.name));
       btn.title = panel.name;
       btn.addEventListener("click", function () { activate(panel.id); });
       buttons[panel.id] = btn;
       rail.append(btn);
+      paintBadge(panel.id);
     });
 
     /* 底部：当前身份 + 退出登录 */
     var me = UI.session.state;
     var foot = UI.el("div", "rail-foot");
     var userBtn = UI.el("button", "rail-item");
-    userBtn.append(panelIcon("dot", "ico"), UI.el("span", null, UI.session.roleName(me.role)));
+    userBtn.append(panelIcon("dot", "ico"), UI.el("span", "rail-label", UI.session.roleName(me.role)));
     userBtn.title = me.displayName + "（" + me.username + "）· " +
       UI.session.roleName(me.role) + "\n点击退出登录";
     userBtn.addEventListener("click", function () { UI.session.logout(); });
@@ -215,8 +241,26 @@
       UI.nav.start();
     }
 
+    /* 通知不依赖面板的功能（如聊天实时通道）可以开始工作了 */
+    document.dispatchEvent(new CustomEvent("ra:ready"));
+
     var first = machinePanels()[0] || globalPanels()[0];
     activate(location.hash.slice(1) || (first && first.id));
+  };
+
+  /* 导航角标 API：面板按自己的 ID 上报数字，不关心外壳怎么画；
+     传 0（或 clear）即清除。hot 用于「有人@我」这类更强的提醒。 */
+  UI.badge = {
+    set: function (panelID, n, opts) {
+      var o = opts || {};
+      var count = Math.max(0, Math.floor(Number(n) || 0));
+      if (count > 0) badges[panelID] = { n: count, hot: !!o.hot, title: o.title || "" };
+      else delete badges[panelID];
+      paintBadge(panelID);
+    },
+    clear: function (panelID) {
+      UI.badge.set(panelID, 0);
+    },
   };
 
   UI.session.boot();

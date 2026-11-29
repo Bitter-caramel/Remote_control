@@ -3,7 +3,8 @@
 
    数据流：
      - 历史用 REST 分页（向上翻页拿更早的消息）；
-     - 实时用 /api/chat/ws 只收推送（新消息 / 撤回 / 在线成员）；
+     - 实时来自 UI.chatFeed（它维护唯一一条 /api/chat/ws 连接，
+       面板只是订阅者，切换面板不会断线，未读红点也由它统计）；
      - 发送走 REST，权限错误能拿到明确提示，而不是「消息凭空消失」；
      - 断线重连后用 ?after= 补齐断线期间漏掉的消息。 */
 (function () {
@@ -74,10 +75,9 @@
     var sending = false;
     var disposed = false;
     var mode = "text";   // text | alert | notice
-    var ws = null;
-    var retry = 0;
-    var retryTimer = null;
     var tipTimer = null;
+    var offEvent = null;   // 取消订阅实时事件
+    var offStatus = null;  // 取消订阅连接状态
 
     /* ---------- 骨架 ---------- */
 
@@ -192,6 +192,21 @@
       jumpBtn.hidden = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 240;
     }
 
+    /* 已读：面板开着且页面在前台时，看到哪条就算读到哪条；
+       页面在后台时不算已读（否则切走就等于看过了），切回来再补。 */
+    function markLoadedRead() {
+      if (document.visibilityState !== "visible") return;
+      var max = 0;
+      for (var i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].id) { max = messages[i].id; break; }
+      }
+      if (max) UI.chatFeed.markRead(max);
+    }
+
+    function onVisibility() {
+      if (!disposed) markLoadedRead();
+    }
+
     /* ---------- 消息渲染（微信式：头像 + 气泡 + 时间分隔） ---------- */
 
     // 时间分隔：跨天显示日期+时刻，同一天间隔超过 5 分钟只显示时刻，
@@ -215,6 +230,46 @@
       return el;
     }
 
+    /* 「@我」识别：显示名或登录名被 @ 都算；只影响展示，不改消息本身 */
+    function mentionsMe(text) {
+      if (!text) return false;
+      var low = text.toLowerCase();
+      return [me.displayName, me.username].some(function (n) {
+        return !!n && low.indexOf("@" + n.toLowerCase()) !== -1;
+      });
+    }
+
+    /* 正文拆成「普通文本 + 高亮片段」：只用 textNode/span，不拼 HTML */
+    function bodyNode(text) {
+      var frag = document.createDocumentFragment();
+      var src = text || "";
+      var lower = src.toLowerCase();
+      var hits = [];
+      [me.displayName, me.username].forEach(function (n) {
+        if (!n) return;
+        var needle = "@" + n.toLowerCase();
+        var from = 0, at;
+        while ((at = lower.indexOf(needle, from)) !== -1) {
+          hits.push([at, at + needle.length]);
+          from = at + needle.length;
+        }
+      });
+      if (hits.length === 0) {
+        frag.append(document.createTextNode(src));
+        return frag;
+      }
+      hits.sort(function (a, b) { return a[0] - b[0]; });
+      var pos = 0;
+      hits.forEach(function (h) {
+        if (h[0] < pos) return; // 两个名字互相包含时只保留前一处
+        if (h[0] > pos) frag.append(document.createTextNode(src.slice(pos, h[0])));
+        frag.append(UI.el("span", "chat-mention", src.slice(h[0], h[1])));
+        pos = h[1];
+      });
+      if (pos < src.length) frag.append(document.createTextNode(src.slice(pos)));
+      return frag;
+    }
+
     function makeItem(m, prev) {
       if (m.kind === "system") {
         var sys = UI.el("div", "chat-item system");
@@ -228,6 +283,7 @@
         prev.kind === "text" && m.kind === "text" &&
         (new Date(m.at) - new Date(prev.at)) < GROUP_GAP;
 
+      var atMe = !mine && mentionsMe(m.body);
       var item = UI.el("div", "chat-item" +
         (compact ? " compact" : "") +
         (m.kind === "alert" ? " alert" : "") +
@@ -246,10 +302,13 @@
       if (m.kind === "alert") head.append(UI.el("span", "chat-tag alert", "告警"));
       if (m.kind === "notice") head.append(UI.el("span", "chat-tag notice", "公告"));
       if (m.bot_id) head.append(UI.el("span", "chat-tag", "机器 " + m.bot_id));
+      if (atMe) head.append(UI.el("span", "chat-tag at", "@你"));
       if (head.children.length > 0) main.append(head);
 
-      var bubble = UI.el("div", "chat-bubble");
-      bubble.append(UI.el("div", "chat-text", m.body));
+      var bubble = UI.el("div", "chat-bubble" + (atMe ? " at-me" : ""));
+      var textEl = UI.el("div", "chat-text");
+      textEl.append(bodyNode(m.body));
+      bubble.append(textEl);
       bubble.title = timeText(m.at);
       main.append(bubble);
 
@@ -285,6 +344,7 @@
         if (stick) scrollBottom();
       }
       refreshJump();
+      markLoadedRead();
     }
 
     function renderAll(list) {
@@ -312,6 +372,7 @@
       });
       logEl.append(frag);
       scrollBottom();
+      markLoadedRead();
     }
 
     function setNotice(m) {
@@ -339,8 +400,8 @@
       btn.disabled = true;
       try {
         var res = await UI.api.chatDelete(id);
-        // WS 在线时由广播统一处理；断线状态下本地补删 + 补系统提示，避免界面残留
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
+        // 实时通道在线时由广播统一处理；断线状态下本地补删 + 补系统提示，避免界面残留
+        if (!UI.chatFeed.isOpen()) {
           handleEvent({ type: "deleted", id: id });
           if (res && res.message) appendMessage(res.message);
         }
@@ -558,37 +619,24 @@
           break;
         case "bye":
           setStatus("登录状态已失效，请重新登录", "bad");
-          if (ws) ws.close();
           break;
       }
     }
 
-    function connect() {
+    /* 连接状态由 UI.chatFeed 统一维护；面板只把它翻译成头上的文字。
+       重连成功时补拉漏掉的消息（连接在面板打开前就已建立的情况下不需要）。 */
+    function applyStatus(next) {
       if (disposed) return;
-      setStatus("连接中…", "");
-      var proto = location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(proto + "//" + location.host + "/api/chat/ws");
-      ws.onopen = function () {
-        retry = 0;
-        if (!disposed) setStatus("实时已连接", "ok");
+      if (next === "open") {
+        setStatus("实时已连接", "ok");
         catchUp();
-      };
-      ws.onmessage = function (e) {
-        if (disposed) return;
-        var ev = null;
-        try { ev = JSON.parse(e.data); } catch (err) { return; }
-        handleEvent(ev);
-      };
-      ws.onclose = function () {
-        ws = null;
-        if (disposed) return;
+      } else if (next === "connecting") {
+        setStatus("连接中…", "");
+      } else if (next === "bad") {
+        setStatus("登录状态已失效，请重新登录", "bad");
+      } else {
         setStatus("实时连接断开，正在重连…", "bad");
-        var wait = Math.min(1000 * Math.pow(2, retry++), 8000);
-        retryTimer = setTimeout(connect, wait);
-      };
-      ws.onerror = function () {
-        try { ws.close(); } catch (e) { /* 忽略：onclose 会处理重连 */ }
-      };
+      }
     }
 
     /* ---------- 事件绑定 ---------- */
@@ -610,18 +658,22 @@
 
     /* ---------- 启动 ---------- */
 
+    peers = UI.chatFeed.peers();
     renderSide();
     setMode("text");
     loadLatest();
-    connect();
+
+    offEvent = UI.chatFeed.onEvent(handleEvent);
+    offStatus = UI.chatFeed.onStatus(applyStatus);
+    applyStatus(UI.chatFeed.status());
+    document.addEventListener("visibilitychange", onVisibility);
 
     return function dispose() {
       disposed = true;
-      if (retryTimer) clearTimeout(retryTimer);
       if (tipTimer) clearTimeout(tipTimer);
-      if (ws) {
-        try { ws.close(); } catch (e) { /* 忽略 */ }
-      }
+      if (offEvent) offEvent();
+      if (offStatus) offStatus();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }
 

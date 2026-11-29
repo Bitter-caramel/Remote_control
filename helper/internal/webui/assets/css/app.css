@@ -128,6 +128,7 @@ body {
 }
 
 .rail-item {
+  position: relative;
   width: 48px;
   padding: 7px 0 5px;
   border: 0;
@@ -162,11 +163,37 @@ body {
   justify-content: center;
   height: 18px;
 }
-.rail-item > span:not(.ico) {
+.rail-item > .rail-label {
   max-width: 46px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 导航角标：未读数（99+ 封顶）；hot 表示其中有人@我 */
+.rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--bg-1);
+}
+.rail-badge.hot {
+  background: var(--warn);
+  color: #1a1206;
+}
+.rail-badge[hidden] {
+  display: none;
 }
 
 #rail .rail-foot {
@@ -1564,6 +1591,25 @@ input[type="checkbox"] {
   color: inherit;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* @我：被点名的片段用强调色，气泡加一圈描边，扫一眼就能看到 */
+.chat-mention {
+  color: var(--accent);
+  font-weight: 600;
+}
+.chat-item.mine .chat-mention {
+  color: inherit;
+}
+.chat-bubble.at-me {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+.chat-tag.at {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+  font-weight: 600;
 }
 
 /* 撤回：平时收起，悬停消息才出现 */
