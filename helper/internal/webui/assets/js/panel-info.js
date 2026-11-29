@@ -47,31 +47,62 @@
     var stateHint = UI.el("div", "tip", "");
     stateCard.append(stateHint);
 
-    /* 下一步 */
-    var nextCard = card("下一步");
-    var acts = UI.el("div", "inline wrap");
-    nextCard.append(acts);
+    /* 我的上下文：这台机器上你自己打开的会话。
+       入口按钮在左侧操作列里已经有了一份，这里不再重复摆一排，
+       改成展示只有这个页面才看得到的信息。 */
+    var ctxCard = card("我的上下文");
+    var ctxBody = UI.el("div");
+    ctxBody.append(UI.el("div", "tip", "读取中…"));
+    var ctxFoot = UI.el("div", "inline wrap");
+    var ctxReload = UI.el("button", "icon-btn", "刷新");
+    var ctxOpenBtn = UI.el("button", "icon-btn", "打开终端");
+    ctxOpenBtn.title = "为这台机器新建一个操作上下文";
+    ctxOpenBtn.addEventListener("click", function () { location.hash = "#term"; });
+    ctxFoot.append(ctxReload, ctxOpenBtn);
+    ctxCard.append(ctxBody, ctxFoot);
 
-    bento.append(infoCard, stateCard, nextCard);
+    bento.append(infoCard, stateCard, ctxCard);
 
     function setBadge(text, kind) {
       badge.textContent = text;
       badge.className = "badge" + (kind ? " " + kind : "");
     }
 
-    /* 快捷入口按当前角色实际能看到的面板生成，避免点了跳到别处 */
-    var first = true;
-    UI.allPanels().forEach(function (p) {
-      if (p.scope !== "machine" || p.id === "info") return;
-      if (p.minRole && !UI.session.can(p.minRole)) return;
-      var btn = UI.el("button", first ? "primary-btn" : "icon-btn", p.name);
-      first = false;
-      btn.title = p.desc || p.name;
-      btn.addEventListener("click", function () { location.hash = "#" + p.id; });
-      acts.append(btn);
-    });
-    nextCard.append(UI.el("div", "tip",
-      "终端用于命令行操作；远程桌面可看画面并操作键鼠；文件传输用于上传与下载。"));
+    function timeShort(iso) {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "--:--";
+      var h = d.getHours(), m = d.getMinutes();
+      return (h < 10 ? "0" + h : h) + ":" + (m < 10 ? "0" + m : m);
+    }
+
+    async function loadContexts() {
+      ctxReload.disabled = true;
+      try {
+        var all = (await UI.api.myContexts()) || [];
+        if (disposed) return;
+        var mine = all.filter(function (c) { return c.bot_id === botID; });
+        ctxBody.textContent = "";
+        if (mine.length === 0) {
+          ctxBody.append(UI.el("div", "tip", "还没有你打开的上下文。点「打开终端」即可创建一个。"));
+          return;
+        }
+        mine.forEach(function (c) {
+          var meta = ["创建于 " + timeShort(c.created_at)];
+          if (c.subs) meta.push(c.subs + " 人接入");
+          if (c.input_name) meta.push("输入：" + c.input_name);
+          if (!c.online) meta.push("机器离线");
+          ctxBody.append(kv(c.title || c.cwd || "未命名上下文", meta.join(" · ")));
+        });
+      } catch (e) {
+        if (disposed) return;
+        ctxBody.textContent = "";
+        ctxBody.append(UI.el("div", "tip bad", "读取上下文失败：" + e.message));
+      } finally {
+        if (!disposed) ctxReload.disabled = false;
+      }
+    }
+    ctxReload.addEventListener("click", loadContexts);
+    loadContexts();
 
     function render(b) {
       kvGrid.textContent = "";
