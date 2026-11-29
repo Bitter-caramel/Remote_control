@@ -47,7 +47,14 @@
     var now = new Date();
     if (sameDay(d, now)) return "今天";
     if (sameDay(d, new Date(now.getTime() - 86400000))) return "昨天";
-    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+    return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function clockText(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
   }
 
   function initial(name) {
@@ -75,8 +82,9 @@
     /* ---------- 骨架 ---------- */
 
     var statusEl = UI.el("span", "status", "连接中…");
+    var countEl = UI.el("span", "chat-head-count", "");
     var head = UI.el("div", "stage-head");
-    head.append(UI.el("span", "title", "运维频道"), UI.el("span", "grow"), statusEl);
+    head.append(UI.el("span", "title", "运维频道"), countEl, UI.el("span", "grow"), statusEl);
 
     var noticeEl = UI.el("div", "chat-notice");
     noticeEl.hidden = true;
@@ -135,6 +143,15 @@
     input.placeholder = "说点什么…（输入 / 可以查看运维命令）";
 
     var sendBtn = UI.el("button", "primary-btn chat-send", "发送");
+    sendBtn.disabled = true; // 没输入内容时不可点，和微信一致
+
+    function syncSend() {
+      sendBtn.disabled = sending || !input.value.trim();
+      // 输入框随内容长高（最多 140px），像微信一样不用手动拖
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 140) + "px";
+    }
+
     var row = UI.el("div", "chat-row");
     row.append(input, sendBtn);
 
@@ -175,57 +192,77 @@
       jumpBtn.hidden = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 240;
     }
 
-    /* ---------- 消息渲染 ---------- */
+    /* ---------- 消息渲染（微信式：头像 + 气泡 + 时间分隔） ---------- */
 
-    function daySeparator(prevAt, at) {
+    // 时间分隔：跨天显示日期+时刻，同一天间隔超过 5 分钟只显示时刻，
+    // 连续发言之间不再逐条重复时间——这是微信群聊「简洁」的关键。
+    function timeSeparator(prevAt, at) {
       if (!at) return null;
-      if (prevAt && sameDay(new Date(prevAt), new Date(at))) return null;
-      var el = UI.el("div", "chat-day");
-      el.append(UI.el("span", null, dayText(at)));
+      var text = "";
+      if (!prevAt) {
+        text = dayText(at) + " " + clockText(at);
+      } else {
+        var cur = new Date(at), prev = new Date(prevAt);
+        if (!sameDay(prev, cur)) {
+          text = dayText(at) + " " + clockText(at);
+        } else if (cur - prev >= GROUP_GAP) {
+          text = clockText(at);
+        }
+      }
+      if (!text) return null;
+      var el = UI.el("div", "chat-time-sep");
+      el.append(UI.el("span", null, text));
       return el;
     }
 
     function makeItem(m, prev) {
-      var isSystem = m.kind === "system";
-      var compact = !isSystem && prev && prev.kind === "text" && m.kind === "text" &&
-        prev.user_id === m.user_id &&
+      if (m.kind === "system") {
+        var sys = UI.el("div", "chat-item system");
+        sys.append(UI.el("div", "chat-system-text", m.body));
+        return sys;
+      }
+
+      var mine = !!(m.user_id && m.user_id === me.userID);
+      // 连续发言：只有对方才需要隐藏昵称（自己的昵称本来就不显示）
+      var compact = !mine && prev && prev.user_id === m.user_id &&
+        prev.kind === "text" && m.kind === "text" &&
         (new Date(m.at) - new Date(prev.at)) < GROUP_GAP;
+
       var item = UI.el("div", "chat-item" +
-        (isSystem ? " system" : "") +
         (compact ? " compact" : "") +
         (m.kind === "alert" ? " alert" : "") +
         (m.kind === "notice" ? " notice" : "") +
-        (m.user_id && m.user_id === me.userID ? " mine" : ""));
-      if (!isSystem) {
-        // 连续发言时头像留空但占位，保持正文左对齐
-        item.append(UI.el("div", "chat-avatar" + (compact ? " compact" : ""),
-          compact ? "" : initial(m.display_name || m.username)));
-      }
+        (mine ? " mine" : ""));
+      item.append(UI.el("div", "chat-avatar", initial(m.display_name || m.username)));
 
       var main = UI.el("div", "chat-main");
-      var meta = UI.el("div", "chat-meta");
-      if (isSystem) {
-        meta.append(UI.el("span", "chat-name", "系统"));
-      } else if (!compact) {
-        meta.append(UI.el("span", "chat-name", m.display_name || m.username));
-        meta.append(UI.el("span", "chat-tag role-" + (m.role || 1), m.role_name || "成员"));
-      }
-      if (m.kind === "alert") meta.append(UI.el("span", "chat-tag alert", "告警"));
-      if (m.kind === "notice") meta.append(UI.el("span", "chat-tag notice", "公告"));
-      if (m.bot_id) meta.append(UI.el("span", "chat-tag", "机器 " + m.bot_id));
-      if (m.at) meta.append(UI.el("span", "chat-time", timeText(m.at)));
 
-      // 撤回：本人随时可撤，管理员可撤任意一条
-      if (m.id && !isSystem && (m.user_id === me.userID || me.role >= 3)) {
+      // 昵称 + 角色 + 消息类型标签：自己的普通发言不显示，保持右侧干净
+      var head = UI.el("div", "chat-head");
+      if (!mine && !compact) {
+        head.append(UI.el("span", "chat-name", m.display_name || m.username));
+        head.append(UI.el("span", "chat-tag role-" + (m.role || 1), m.role_name || "成员"));
+      }
+      if (m.kind === "alert") head.append(UI.el("span", "chat-tag alert", "告警"));
+      if (m.kind === "notice") head.append(UI.el("span", "chat-tag notice", "公告"));
+      if (m.bot_id) head.append(UI.el("span", "chat-tag", "机器 " + m.bot_id));
+      if (head.children.length > 0) main.append(head);
+
+      var bubble = UI.el("div", "chat-bubble");
+      bubble.append(UI.el("div", "chat-text", m.body));
+      bubble.title = timeText(m.at);
+      main.append(bubble);
+
+      // 撤回：本人随时可撤，管理员可撤任意一条；平时收起，悬停才出现
+      if (m.id && (m.user_id === me.userID || me.role >= 3)) {
         var ops = UI.el("div", "chat-ops");
-        var del = UI.el("button", "icon-btn", "撤回");
+        var del = UI.el("button", "chat-recall", "撤回");
         del.title = "撤回这条消息";
         del.addEventListener("click", function () { remove(m.id, del); });
         ops.append(del);
-        meta.append(ops);
+        main.append(ops);
       }
 
-      main.append(meta, UI.el("div", "chat-text", m.body));
       item.append(main);
       return item;
     }
@@ -240,7 +277,7 @@
       messages.push(m);
       if (emptyEl.parentNode) emptyEl.remove();
 
-      var sep = daySeparator(prev && prev.at, m.at);
+      var sep = timeSeparator(prev && prev.at, m.at);
       if (sep) logEl.append(sep);
       logEl.append(makeItem(m, prev));
 
@@ -268,7 +305,7 @@
           seen[m.id] = true;
         }
         messages.push(m);
-        var sep = daySeparator(prev && prev.at, m.at);
+        var sep = timeSeparator(prev && prev.at, m.at);
         if (sep) frag.append(sep);
         frag.append(makeItem(m, prev));
         prev = m;
@@ -316,6 +353,7 @@
 
     function renderSide() {
       sideBody.textContent = "";
+      countEl.textContent = peers.length > 0 ? peers.length + " 人在线" : "";
 
       var card = UI.el("div", "chat-side-card");
       card.append(
@@ -331,10 +369,12 @@
       } else {
         peers.forEach(function (p) {
           var row = UI.el("div", "chat-member");
-          var dot = UI.el("span", "dot" + (p.user_id === me.userID ? "" : " off"));
-          var name = UI.el("span", "chat-member-name", p.display);
+          row.append(UI.el("div", "chat-member-avatar", initial(p.display)));
+          var info = UI.el("div", "chat-member-info");
+          var name = UI.el("div", "chat-member-name", p.display);
           if (p.conns > 1) name.textContent += " ×" + p.conns;
-          row.append(dot, name, UI.el("span", "chat-member-role", p.role_name));
+          info.append(name, UI.el("div", "chat-member-role", p.role_name));
+          row.append(info);
           if (p.user_id === me.userID) row.title = "这是你自己";
           sideBody.append(row);
         });
@@ -349,6 +389,7 @@
         row.title = "点击填入输入框：" + c.cmd;
         UI.clickable(row, function () {
           input.value = c.arg ? c.cmd + " " : c.cmd;
+          syncSend();
           input.focus();
         });
         sideBody.append(row);
@@ -379,7 +420,7 @@
       var text = input.value.trim();
       if (!text || sending) return;
       sending = true;
-      sendBtn.disabled = true;
+      syncSend();
       var botID = mode === "alert" && botSel ? botSel.value : "";
       try {
         var res = await UI.api.chatSend(mode, text, botID);
@@ -391,7 +432,7 @@
         if (!disposed) showTip("发送失败：" + e.message);
       } finally {
         sending = false;
-        sendBtn.disabled = false;
+        syncSend();
       }
     }
 
@@ -450,15 +491,16 @@
           if (seen[m.id]) return;
           seen[m.id] = true;
         }
-        var sep = daySeparator(prev && prev.at, m.at);
+        var sep = timeSeparator(prev && prev.at, m.at);
         if (sep) frag.append(sep);
         frag.append(makeItem(m, prev));
         prev = m;
       });
       logEl.insertBefore(frag, anchor);
-      // 拼接处同一天时，旧页首的分隔线会和新插入内容重复，去掉旧的那条
-      if (prev && oldFirst && oldHead && oldHead.classList.contains("chat-day") &&
-          sameDay(new Date(prev.at), new Date(oldFirst.at))) {
+      // 拼接处同一天且间隔不足 5 分钟时，旧页首的时间分隔线会重复，去掉旧的那条
+      if (prev && oldFirst && oldHead && oldHead.classList.contains("chat-time-sep") &&
+          sameDay(new Date(prev.at), new Date(oldFirst.at)) &&
+          new Date(oldFirst.at) - new Date(prev.at) < GROUP_GAP) {
         oldHead.remove();
       }
       // 保持视觉位置不跳：补上新增内容的高度
@@ -562,6 +604,7 @@
         send();
       }
     });
+    input.addEventListener("input", syncSend);
     logEl.addEventListener("scroll", refreshJump);
 
     /* ---------- 启动 ---------- */

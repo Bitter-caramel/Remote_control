@@ -143,6 +143,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 
 // sessionInfo 下发给前端的当前身份
 type sessionInfo struct {
+	UserID       int64  `json:"user_id"` // 前端据此判断「哪些聊天气泡是自己的」
 	Username     string `json:"username"`
 	DisplayName  string `json:"display_name"`
 	Role         int    `json:"role"`
@@ -153,6 +154,7 @@ type sessionInfo struct {
 
 func newSessionInfo(id *auth.Identity) sessionInfo {
 	return sessionInfo{
+		UserID:      id.UserID,
 		Username:    id.Username,
 		DisplayName: id.DisplayName,
 		Role:        id.Role,

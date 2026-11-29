@@ -16,7 +16,7 @@
   var bots = [];
   var current = "";
   var want = ""; // 首次加载时要优先选中的机器（?bot= 指定）
-  var rendered = ""; // 上次渲染的列表签名：没变化就不重建 DOM，避免每轮轮询都闪一下
+  var rendered = null; // 上次渲染的列表签名：没变化就不重建 DOM，避免每轮轮询都闪一下
   var listeners = [];
   var started = false;
   var timer = null;

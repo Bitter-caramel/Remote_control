@@ -9,7 +9,7 @@
 
   var UI = window.UI;
 
-  var state = { username: "", displayName: "", role: 0, canOperate: false };
+  var state = { userID: 0, username: "", displayName: "", role: 0, canOperate: false };
 
   var mask = document.getElementById("login");
   var form = document.getElementById("login-card");
@@ -27,6 +27,7 @@
   function can(minRole) { return state.role >= (minRole || 0); }
 
   function applyUser(u) {
+    state.userID = u.user_id || 0;
     state.username = u.username;
     state.displayName = u.display_name || u.username;
     state.role = u.role;
