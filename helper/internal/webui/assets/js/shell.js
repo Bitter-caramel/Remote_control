@@ -1,9 +1,10 @@
 /* 控制台外壳：只负责骨架与切换，不认识任何具体功能。
-   骨架按「机器 → 操作 → 内容」组织：
-     第一列 rail      全局功能（日志、播报、管理）——与具体机器无关
-     第二列 #machines 当前身份可见的机器（nav.js 维护）
-     第三列 #side     选中机器可执行的操作；全局功能的第二列交回面板自己
-     主区 #stage      按所选操作渲染
+   骨架按「功能 → 机器 → 操作」组织：
+     第一列 rail      全局功能（机器、日志、播报、聊天室、管理）
+     第二列 #side     当前功能自己的列表；机器类功能这里放「这台机器能做什么」
+     主区 #stage      按所选功能渲染
+   机器不再常驻一列：它自己是一个页面（#machines），选好机器后再进
+   信息 / 终端 / 桌面 / 文件；因此看日志、聊天时不会被机器列表挤占宽度。
    面板由注册表提供——面板即功能是唯一事实来源；按当前角色过滤。
    机器类面板（scope: "machine"）在切换机器时按新机器重新挂载，因此
    面板只管「当前这台机器」，不必再各自画一份机器列表。 */
@@ -106,17 +107,23 @@
     btn.title = btn.dataset.name + " · " + (st.title || st.n + " 条未读");
   }
 
-  /* 第三列：这台机器能做什么 */
+  /* 第二列：这台机器能做什么 */
   function renderOps(activePanelID) {
     sideHead.textContent = "";
     sideBody.textContent = "";
 
     var id = UI.nav ? UI.nav.bot() : "";
     var info = UI.nav ? UI.nav.botInfo() : null;
-    var head = UI.el("span", "title", "操作");
-    head.title = id ? "当前机器：" + (info && info.name ? info.name + "（" + id + "）" : id) : "尚未选择机器";
+    var head = UI.el("span", "title", info && info.name ? info.name : (id || "操作"));
+    head.title = id
+      ? "当前机器：" + (info && info.name ? info.name + "（" + id + "）" : id)
+      : "尚未选择机器";
+    var switchBtn = UI.el("button", "icon-btn", "切换");
+    switchBtn.title = "回到机器列表，换一台机器";
+    switchBtn.addEventListener("click", function () { location.hash = "#machines"; });
     sideHead.append(head, UI.el("span", "grow"));
     if (id && !info) sideHead.append(UI.el("span", "off-badge", "离线"));
+    sideHead.append(switchBtn);
 
     var box = UI.el("div", "ops");
     machinePanels().forEach(function (p) {
@@ -161,7 +168,9 @@
         stage.append(UI.empty({
           icon: "server",
           title: "还没有选择机器",
-          hint: "在左侧「机器」一列里点一台机器，再选择要做的操作。",
+          hint: "在左侧「机器」里挑一台机器，再选择要做的操作。",
+          action: "打开机器列表",
+          onAction: function () { location.hash = "#machines"; },
         }));
         return;
       }
@@ -246,9 +255,11 @@
     /* 通知不依赖面板的功能（如聊天实时通道）可以开始工作了 */
     document.dispatchEvent(new CustomEvent("ra:ready"));
 
-    /* 打开时落到哪：地址里的 #面板 优先，其次是「设置」里保存的默认面板 */
+    /* 打开时落到哪：地址里的 #面板 优先，其次是「设置」里保存的默认面板，
+       都没有就从机器页面开始——先挑机器，再选要做什么 */
     var first = machinePanels()[0] || globalPanels()[0];
-    var start = location.hash.slice(1) || UI.prefs.get("startPanel", "") || (first && first.id);
+    var def = panelByID("machines") ? "machines" : (first && first.id);
+    var start = location.hash.slice(1) || UI.prefs.get("startPanel", "") || def;
     activate(start);
     return true;
   };

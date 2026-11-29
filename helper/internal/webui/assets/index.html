@@ -13,14 +13,9 @@
 
 <body>
   <div id="app">
-    <!-- 第一列：全局功能（日志、播报、管理） -->
+    <!-- 第一列：全局功能（机器、日志、播报、聊天室、管理） -->
     <nav id="rail"></nav>
-    <!-- 第二列：当前身份可见的机器 -->
-    <aside id="machines">
-      <div id="mac-head"></div>
-      <div id="mac-body"></div>
-    </aside>
-    <!-- 第三列：选中机器可执行的操作（全局功能面板则自己使用这一列） -->
+    <!-- 第二列：当前功能自己的列表（机器类功能里是「这台机器能做什么」） -->
     <aside id="side">
       <div id="side-head"></div>
       <div id="side-body"></div>
@@ -66,6 +61,7 @@
   <script src="/js/session.js"></script>
   <script src="/js/chat-feed.js"></script>
   <script src="/js/dock.js"></script>
+  <script src="/js/panel-machines.js"></script>
   <script src="/js/panel-contexts.js"></script>
   <script src="/js/panel-console.js"></script>
   <script src="/js/tool-file.js"></script>
