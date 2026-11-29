@@ -178,7 +178,7 @@
     statusEl = UI.el("span", "status", "");
     headEl.append(UI.el("span", "title", "机器"), UI.el("span", "grow"), statusEl, refreshBtn);
 
-    bodyEl.append(UI.el("div", "empty", "加载中…"));
+    bodyEl.append(UI.el("div", "empty-state", "加载中…"));
     refresh();
     timer = setInterval(function () { refresh(); }, POLL_MS);
   }

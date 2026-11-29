@@ -60,7 +60,11 @@
         sideBody.append(row);
       }
       if (!creating && users.length === 0) {
-        sideBody.append(UI.el("div", "empty", "暂无账号"));
+        sideBody.append(UI.empty({
+          icon: "users",
+          title: "还没有账号",
+          hint: "点左上方「新增」，创建第一个可登录的账号。",
+        }));
       }
       users.forEach(function (u) {
         var active = !creating && current && u.id === current.id;
@@ -71,7 +75,7 @@
         main.append(UI.el("div", "row-sub",
           u.username + " · " + u.role_name + (u.disabled ? " · 已停用" : "")));
         r.append(main);
-        r.addEventListener("click", function () {
+        UI.clickable(r, function () {
           creating = false;
           current = u;
           renderRows();
@@ -99,7 +103,11 @@
       }
       if (!current) {
         titleEl.textContent = "用户管理";
-        body.append(UI.el("div", "placeholder", "在左侧选择一个账号，或点「新增」创建账号"));
+        body.append(UI.empty({
+          icon: "users",
+          title: "没有选择账号",
+          hint: "在左侧点一个账号进行编辑，或点「新增」创建账号。",
+        }));
         return;
       }
       titleEl.textContent = "用户：" + current.username;

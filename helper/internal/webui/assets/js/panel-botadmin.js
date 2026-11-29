@@ -44,7 +44,11 @@
     function renderRows() {
       sideBody.textContent = "";
       if (bots.length === 0) {
-        sideBody.append(UI.el("div", "empty", "还没有任何机器连接过"));
+        sideBody.append(UI.empty({
+          icon: "server",
+          title: "还没有机器接入过",
+          hint: "被控机上运行 user.exe 接入后，这里会出现它的等级与备注。",
+        }));
         return;
       }
       bots.forEach(function (b) {
@@ -55,7 +59,7 @@
         main.append(UI.el("div", "row-sub",
           b.id + " · " + UI.session.roleName(b.min_role) + "及以上"));
         row.append(main);
-        row.addEventListener("click", function () {
+        UI.clickable(row, function () {
           current = b;
           renderRows();
           renderForm();
@@ -68,7 +72,11 @@
       body.textContent = "";
       if (!current) {
         titleEl.textContent = "机器管理";
-        body.append(UI.el("div", "placeholder", "在左侧选择一台机器"));
+        body.append(UI.empty({
+          icon: "server",
+          title: "没有选择机器",
+          hint: "在左侧点一台机器，查看并调整它的可见等级与备注。",
+        }));
         return;
       }
       titleEl.textContent = "机器：" + (current.name || current.id);

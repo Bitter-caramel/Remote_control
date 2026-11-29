@@ -51,7 +51,7 @@
     function renderForm() {
       body.textContent = "";
       if (!view) {
-        body.append(UI.el("div", "placeholder", "读取中…"));
+        body.append(UI.el("div", "empty-state", "读取中…"));
         return;
       }
 
