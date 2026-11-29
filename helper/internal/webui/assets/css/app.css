@@ -535,6 +535,12 @@ body {
   color: var(--fg);
   border-color: var(--line-strong);
 }
+/* 开关型按钮（如日志的「暂停」）按下的样子 */
+.icon-btn.active {
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
 .icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
@@ -677,6 +683,25 @@ input[type="checkbox"] {
 }
 .stage-head .status.bad {
   color: var(--danger);
+}
+.stage-head .status.warn {
+  color: var(--warn);
+}
+
+/* 日志工具条：过滤框 + 暂停 */
+.log-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.log-toolbar .log-filter {
+  flex: 0 1 320px;
+  min-width: 0;
+  padding: 5px 10px;
+  font-size: 12px;
 }
 
 /* 状态徽标：比一行灰字更容易一眼看到 */
