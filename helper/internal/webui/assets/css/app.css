@@ -876,6 +876,10 @@ input[type="checkbox"] {
   padding: 8px 16px;
   border-bottom: 1px solid var(--line);
 }
+/* 类选择器的 display 会盖过 [hidden] 的默认样式，必须显式让位 */
+.chat-searchbar[hidden] {
+  display: none;
+}
 .chat-searchbar .input {
   flex: 0 1 300px;
   min-width: 0;
@@ -889,6 +893,11 @@ input[type="checkbox"] {
 }
 .chat-search-info.bad {
   color: var(--danger);
+}
+
+/* 右上角「⋯」弹出的频道菜单：与机器的切换浮层同一套视觉 */
+.chat-menu {
+  width: 224px;
 }
 
 /* ---------- 卡片与表单 ---------- */
@@ -1864,19 +1873,9 @@ input[type="checkbox"] {
 .chat-compose-tools .chat-hint {
   white-space: nowrap;
 }
-.chat-mode-btn {
-  padding: 3px 10px;
+.chat-mode-sel {
+  padding: 3px 8px;
   font-size: 11.5px;
-}
-.chat-mode-btn.active {
-  color: var(--accent);
-  border-color: var(--accent-line);
-  background: var(--accent-weak);
-}
-.chat-mode-btn.danger.active {
-  color: var(--danger);
-  border-color: var(--danger-line);
-  background: var(--danger-weak);
 }
 
 .chat-botsel {

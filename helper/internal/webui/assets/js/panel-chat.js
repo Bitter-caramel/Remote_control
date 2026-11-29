@@ -86,8 +86,10 @@
 
     var statusEl = UI.el("span", "status", "连接中…");
     var countEl = UI.el("span", "chat-head-count", "");
+    var menuBtn = UI.el("button", "icon-btn chat-menu-btn", "⋯");
+    menuBtn.title = "频道功能：搜索、快捷命令";
     var head = UI.el("div", "stage-head");
-    head.append(UI.el("span", "title", "运维频道"), countEl, UI.el("span", "grow"), statusEl);
+    head.append(UI.el("span", "title", "运维频道"), countEl, UI.el("span", "grow"), statusEl, menuBtn);
 
     var noticeEl = UI.el("div", "chat-notice");
     noticeEl.hidden = true;
@@ -108,8 +110,8 @@
 
     var body = UI.el("div", "chat-body");
 
-    /* 搜索：回车在历史里找，结果直接替换消息区；
-       搜索期间实时消息只在内存里累积，退出搜索后一次性补齐。 */
+    /* 搜索：默认收起，从右上角「⋯」里打开；回车在历史里找，
+       结果直接替换消息区；搜索期间实时消息只在内存里累积，退出后一次性补齐。 */
     var searchBar = UI.el("div", "chat-searchbar");
     var searchInput = UI.el("input", "input");
     searchInput.placeholder = "搜索聊天记录，回车开始（Esc 退出）";
@@ -118,21 +120,30 @@
     var searchExit = UI.el("button", "icon-btn", "返回实时");
     searchExit.hidden = true;
     searchBar.append(searchInput, searchInfo, UI.el("span", "grow"), searchExit);
+    searchBar.hidden = true;
 
     body.append(noticeEl, searchBar, logEl, jumpBtn);
 
-    /* 输入区 */
-    var modeBar = UI.el("div", "chat-compose-tools");
-    var textBtn = UI.el("button", "icon-btn chat-mode-btn active", "发言");
-    var alertBtn = UI.el("button", "icon-btn chat-mode-btn danger", "告警");
-    var noticeBtn = UI.el("button", "icon-btn chat-mode-btn", "公告");
+    /* 输入区（微信式）：正文 + 发送在下面，类型与目标机器收在工具条里 */
+    var tools = UI.el("div", "chat-compose-tools");
+    var modeSel = UI.el("select", "input chat-mode-sel");
+    modeSel.title = "消息类型";
     var botSel = null;
     var hint = UI.el("span", "chat-hint", "Enter 发送 · Shift+Enter 换行");
 
+    function addMode(value, label) {
+      var opt = UI.el("option", null, label);
+      opt.value = value;
+      modeSel.append(opt);
+      return opt;
+    }
+
+    addMode("text", "发言");
     if (me.canOperate) {
-      modeBar.append(textBtn, alertBtn);
+      addMode("alert", "告警");
       botSel = UI.el("select", "input chat-botsel");
       botSel.hidden = true;
+      botSel.title = "告警指向的机器（可不指定）";
       botSel.append(UI.el("option", null, "不指定机器"));
       UI.api.bots().then(function (list) {
         if (disposed) return;
@@ -142,14 +153,13 @@
           botSel.append(opt);
         });
       }).catch(function () { /* 机器列表拿不到时仍可发不带机器的告警 */ });
-      modeBar.append(botSel);
-    } else {
-      modeBar.append(textBtn);
     }
     if (me.role >= 3) {
-      modeBar.append(noticeBtn);
+      addMode("notice", "公告");
     }
-    modeBar.append(UI.el("span", "grow"), hint);
+    tools.append(modeSel);
+    if (botSel) tools.append(botSel);
+    tools.append(UI.el("span", "grow"), hint);
 
     var input = document.createElement("textarea");
     input.className = "input chat-input";
@@ -174,7 +184,7 @@
     tipEl.hidden = true;
 
     var compose = UI.el("div", "chat-compose");
-    compose.append(modeBar, row, tipEl);
+    compose.append(row, tools, tipEl);
 
     stage.append(head, body, compose);
 
@@ -547,7 +557,7 @@
         doSearch();
       } else if (e.key === "Escape") {
         e.preventDefault();
-        exitSearch();
+        toggleSearch(false);
       }
     });
     searchExit.addEventListener("click", exitSearch);
@@ -612,7 +622,7 @@
       card.append(
         UI.el("div", "chat-side-name", "运维公共频道"),
         UI.el("div", "chat-side-desc",
-          "所有已登录成员可见。告警需普通用户及以上，公告仅管理员；消息保存在数据库中。")
+          "所有已登录成员可见；消息保存在数据库中。")
       );
       sideBody.append(card);
 
@@ -637,19 +647,6 @@
           sideBody.append(row);
         });
       }
-
-      sideBody.append(UI.el("div", "chat-side-title", "快捷命令"));
-      eligibleCommands().forEach(function (c) {
-        var row = UI.el("div", "chat-cmd");
-        row.append(UI.el("code", null, c.cmd), UI.el("span", "desc", c.desc));
-        row.title = "点击填入输入框：" + c.cmd;
-        UI.clickable(row, function () {
-          input.value = c.arg ? c.cmd + " " : c.cmd;
-          syncSend();
-          input.focus();
-        });
-        sideBody.append(row);
-      });
     }
 
     sideHead.append(UI.el("span", "title", "频道"), UI.el("span", "grow"));
@@ -658,16 +655,14 @@
 
     function setMode(next) {
       mode = next;
-      textBtn.classList.toggle("active", mode === "text");
-      alertBtn.classList.toggle("active", mode === "alert");
-      noticeBtn.classList.toggle("active", mode === "notice");
+      modeSel.value = mode;
       if (botSel) botSel.hidden = mode !== "alert";
       if (mode === "alert") {
         input.placeholder = "描述告警现象，例如：磁盘使用率 98%，影响订单服务";
       } else if (mode === "notice") {
         input.placeholder = "公告内容会置顶展示给所有人";
       } else {
-        input.placeholder = "说点什么…（输入 / 可以查看运维命令）";
+        input.placeholder = "说点什么…（输入 / 查看运维命令）";
       }
       input.focus();
     }
@@ -839,14 +834,81 @@
       }
     }
 
+    /* ---------- 右上角「⋯」：会话相关的功能都收在这里 ---------- */
+
+    var menu = null;
+
+    function closeMenu() {
+      if (!menu) return;
+      menu.remove();
+      menu = null;
+    }
+
+    function toggleSearch(show) {
+      var next = show === undefined ? searchBar.hidden : show;
+      searchBar.hidden = !next;
+      if (next) {
+        searchInput.focus();
+        return;
+      }
+      exitSearch();
+      searchInput.blur();
+    }
+
+    function toggleMenu() {
+      if (menu) {
+        closeMenu();
+        return;
+      }
+      var pop = UI.el("div", "machine-pop chat-menu");
+      function item(label, sub, fn) {
+        var row = UI.el("div", "machine-pop-item");
+        row.append(UI.el("div", "machine-pop-name", label), UI.el("div", "machine-pop-sub", sub));
+        UI.clickable(row, function () {
+          closeMenu();
+          fn();
+        });
+        pop.append(row);
+      }
+      item("搜索聊天记录", "按关键字查历史消息", function () { toggleSearch(true); });
+      item("快捷命令", "输入 / 查看可用的运维命令", function () {
+        input.value = "/";
+        syncSend();
+        input.focus();
+        renderCmds();
+      });
+      item("回到最新", "跳到最新一条消息", function () {
+        if (!searchBar.hidden) toggleSearch(false);
+        else scrollBottom();
+      });
+      document.body.append(pop);
+      var r = menuBtn.getBoundingClientRect();
+      var left = Math.min(r.right - pop.offsetWidth, window.innerWidth - pop.offsetWidth - 8);
+      pop.style.left = Math.max(8, left) + "px";
+      pop.style.top = r.bottom + 6 + "px";
+      menu = pop;
+    }
+
+    menuBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation(); // 别让下面的「点空白关闭」立刻把它关掉
+      toggleMenu();
+    });
+    function onDocClick(e) {
+      if (!menu || menu.contains(e.target)) return;
+      closeMenu();
+    }
+    function onDocKey(e) {
+      if (e.key === "Escape") closeMenu();
+    }
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onDocKey);
+
     /* ---------- 事件绑定 ---------- */
 
     moreBtn.addEventListener("click", loadMore);
     sendBtn.addEventListener("click", send);
     jumpBtn.addEventListener("click", scrollBottom);
-    textBtn.addEventListener("click", function () { setMode("text"); });
-    alertBtn.addEventListener("click", function () { setMode("alert"); });
-    noticeBtn.addEventListener("click", function () { setMode("notice"); });
+    modeSel.addEventListener("change", function () { setMode(modeSel.value); });
     input.addEventListener("keydown", function (e) {
       /* 命令列表开着时优先用它：上下选、Tab/Enter 补全、Esc 收起 */
       if (!cmdBox.hidden) {
@@ -898,6 +960,9 @@
       if (offEvent) offEvent();
       if (offStatus) offStatus();
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onDocKey);
+      closeMenu();
     };
   }
 
