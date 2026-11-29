@@ -98,6 +98,9 @@ type Server struct {
 	up       websocket.Upgrader
 	chat     *chatHub
 	filesDir string // 聊天室文件存放目录（文件名即 file_id）
+	// 聊天室频率限制（按账号）：发言防止脚本刷屏，上传防止反复塞大文件
+	sendLimit   *rateLimiter
+	uploadLimit *rateLimiter
 }
 
 // Register 把 Web 控制台挂到 mux 上。

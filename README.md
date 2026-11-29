@@ -523,7 +523,8 @@ go test ./... -v
 | 配置项 | 位置 | 默认值 | 说明 |
 |--------|------|--------|------|
 | `ListenAddr` | `helper/internal/app/main.go` 常量 | `":8080"` | 对外监听地址 / 端口；也可用环境变量 `RA_LISTEN`（如 `:18080`）覆盖 |
-| `LogDir` | `helper/internal/app/main.go` 常量 | `"logs"` | 日志目录（相对进程工作目录） |
+| `LogDir` / `FilesDir` | `helper/internal/app/main.go` 常量 | `"logs"` / `"files"` | 日志与聊天室文件目录，均相对 **exe 所在目录**；`RA_HOME` 可改到别处 |
+| `RA_CHAT_FILES_MB` | 环境变量（`helper/internal/webui/chat_limit.go`） | `2048`（2GB） | 聊天室文件目录总容量上限；超出后上传返回 507，需等历史清理或调大 |
 | `RA_PG_DSN` | 环境变量（`helper/internal/store/store.go` 的 `DefaultDSN`） | `postgres://ra:ra@127.0.0.1:5432/remoteassist?sslmode=disable` | PostgreSQL 连接串：账号、机器等级、会话、审计、上下文、聊天室消息；库需预先建好，表由程序启动时创建 |
 | `KeyFile` | `helper/internal/app/main.go` 常量 | `"helper.key"` | 会话令牌签名密钥文件名（放在 `LogDir` 下，权限 `0600`，**敏感勿泄露**） |
 | `HeartbeatInterval` | `helper/protocol/message.go` | `5 * time.Second` | **被控端**发送心跳的间隔 |

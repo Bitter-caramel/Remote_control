@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,8 @@ const (
 	chatPageSize  = 50               // 历史默认条数
 	chatPageMax   = 200              // 历史单页上限
 	chatPingEvery = 30 * time.Second // 心跳间隔
-	chatRecheck   = 30 * time.Second // 登录态复查间隔
+
+	chatSendQueue = 64 // 单个连接的待发队列长度；排满即判定为慢客户端并断开
 
 	chatFileMax     = 50 << 20 // 单个文件上限（50MB）
 	chatFileBodyMax = chatFileMax + (1 << 20)
@@ -68,29 +70,83 @@ type chatEvent struct {
 	Notice  *store.ChatMessage `json:"notice,omitempty"`
 }
 
-// chatClient 一条浏览器连接
+// chatClient 一条浏览器连接。
+//
+// 所有数据帧都由独立的 writeLoop 负责写：广播只往 send 队列里塞一条事件，
+// 这样某个标签页卡住（弱网、断网没断开）时，最多填满它自己的队列，
+// 不会让所有人的发言、上传请求都跟着等 10 秒写超时。
 type chatClient struct {
 	conn    *websocket.Conn
-	wmu     sync.Mutex
+	send    chan chatEvent
+	closeMu sync.Mutex // 保护 closed：保证 close 与 enqueue 不会交叉到已关闭的 channel
+	closed  bool
 	userID  int64
 	display string
 	uname   string
 	role    int
 }
 
-// writeJSON 串行化写（广播与心跳可能同时发生）
-func (c *chatClient) writeJSON(v any) error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return c.conn.WriteJSON(v)
+// writeLoop 串行写出该连接的所有事件与心跳；连接不可用即退出。
+func (c *chatClient) writeLoop() {
+	defer c.conn.Close()
+	ticker := time.NewTicker(chatPingEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case ev, ok := <-c.send:
+			if !ok {
+				return
+			}
+			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := c.conn.WriteJSON(ev); err != nil {
+				return
+			}
+		case <-ticker.C:
+			// WriteControl 可以与数据帧并发调用，这里不需要额外加锁
+			if err := c.conn.WriteControl(websocket.PingMessage, nil,
+				time.Now().Add(5*time.Second)); err != nil {
+				return
+			}
+		}
+	}
 }
 
-// ping 发一个 WebSocket ping 帧（浏览器自动回 pong）
-func (c *chatClient) ping() error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	return c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+// enqueue 非阻塞投递一条事件；队列满说明对端已经跟不上，直接关掉它。
+func (c *chatClient) enqueue(ev chatEvent) bool {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return false
+	}
+	select {
+	case c.send <- ev:
+		c.closeMu.Unlock()
+		return true
+	default:
+		c.closeMu.Unlock()
+		c.close(0, "") // 先释放锁再关闭，避免 close 里重复取同一把锁
+		return false
+	}
+}
+
+// close 关闭连接（可重复调用）。code=4001 表示登录态失效，前端收到后直接回登录页；
+// code=0 只关连接，不发关闭帧（对端已经不可写时不发更省事）。
+func (c *chatClient) close(code int, reason string) {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return
+	}
+	c.closed = true
+	close(c.send)
+	c.closeMu.Unlock()
+
+	if code != 0 {
+		// 最多等 1 秒，避免在广播路径上被写超时拖住
+		_ = c.conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+	}
+	_ = c.conn.Close()
 }
 
 // chatHub 在线连接集合
@@ -116,6 +172,7 @@ func (h *chatHub) remove(c *chatClient) {
 	delete(h.clients, c)
 	h.mu.Unlock()
 	if ok {
+		c.close(0, "")
 		h.broadcastPresence()
 	}
 }
@@ -149,31 +206,20 @@ func (h *chatHub) peers() []chatPeer {
 		out = append(out, *p)
 	}
 	// 角色高的在前，同角色按显示名排序；稳定可预期，前端不用再排
-	for i := 0; i < len(out); i++ {
-		for j := i + 1; j < len(out); j++ {
-			a, b := out[i], out[j]
-			if a.Role < b.Role || (a.Role == b.Role && a.Display > b.Display) {
-				out[i], out[j] = b, a
-			}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role > out[j].Role
 		}
-	}
+		return out[i].Display < out[j].Display
+	})
 	return out
 }
 
-// broadcast 向所有在线连接推送一个事件
-// broadcast 广播给所有在线连接。
-// 写失败的连接说明对端已经走了：直接移出集合并关闭，
-// 否则每次广播都要在一个死连接上等 10 秒写超时。
+// broadcast 向所有在线连接投递一个事件。
+// 只写各自的内存队列，不在这里等网络；跟不上队列的连接会被 enqueue 关掉。
 func (h *chatHub) broadcast(ev chatEvent) {
-	var dead []*chatClient
 	for _, c := range h.snapshot() {
-		if err := c.writeJSON(ev); err != nil {
-			dead = append(dead, c)
-		}
-	}
-	for _, c := range dead {
-		h.remove(c)
-		_ = c.conn.Close()
+		c.enqueue(ev)
 	}
 }
 
@@ -184,6 +230,10 @@ func (h *chatHub) broadcastPresence() {
 // Register 聊天室相关路由的挂载（由 webui.Register 调用）
 func (s *Server) registerChat(mux *http.ServeMux) {
 	s.chat = newChatHub()
+	// 发言：每秒补 2 个令牌、最多攒 10 个；上传：每 5 秒补 1 个、最多攒 3 个。
+	// 只为挡住脚本刷屏与反复上传大文件，正常鼠标操作远达不到这个量。
+	s.sendLimit = newRateLimiter(2, 10)
+	s.uploadLimit = newRateLimiter(0.2, 3)
 	mux.Handle("GET /api/chat/messages", s.auth.RequireAuth(http.HandlerFunc(s.handleChatMessages)))
 	mux.Handle("GET /api/chat/notice", s.auth.RequireAuth(http.HandlerFunc(s.handleChatNotice)))
 	mux.Handle("POST /api/chat/send", s.auth.RequireAuth(http.HandlerFunc(s.handleChatSend)))
@@ -304,6 +354,10 @@ type chatSendIn struct {
 // 执行斜杠命令时是只回给发起者的系统消息（id=0，不落库）。
 func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
+	if !s.sendLimit.allow(strconv.FormatInt(id.UserID, 10)) {
+		writeError(w, http.StatusTooManyRequests, "发言太快了，请稍后再试")
+		return
+	}
 	var in chatSendIn
 	if !decodeBody(w, r, &in) {
 		return
@@ -421,6 +475,10 @@ func sniffChatFileMime(path string) (string, error) {
 // 聊天框里只显示文件卡片或图片缩略图，点开才取文件内容。
 func (s *Server) handleChatUpload(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
+	if !s.uploadLimit.allow(strconv.FormatInt(id.UserID, 10)) {
+		writeError(w, http.StatusTooManyRequests, "上传太频繁，请稍后再试")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, chatFileBodyMax)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -473,6 +531,15 @@ func (s *Server) handleChatUpload(w http.ResponseWriter, r *http.Request) {
 	if err := os.Rename(tmp, final); err != nil {
 		_ = os.Remove(tmp)
 		writeError(w, http.StatusInternalServerError, "保存文件失败: "+err.Error())
+		return
+	}
+	// 配额：files 目录是聊天室专用空间，写完才拿到真实大小（multipart 头不可信），
+	// 超限就把刚写的文件删掉，不留下「占着空间却发不出去」的残骸。
+	if s.overQuota(size) {
+		_ = os.Remove(final)
+		writeError(w, http.StatusInsufficientStorage,
+			"聊天室文件空间已满（上限 "+formatFileSize(chatFilesQuota())+
+				"），可等待历史自动清理，或由管理员调整 RA_CHAT_FILES_MB")
 		return
 	}
 	mimeType, err := sniffChatFileMime(final)
@@ -902,65 +969,36 @@ func (s *Server) handleChatWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
-
-	/* 会话失效（改口令 / 被踢下线 / 过期）后这条长连接也要断；
-	   4001 是与前端的约定：收到就弹回登录页，而不是继续重连。 */
-	stopWatch := feat.WatchSession(func() bool { return s.auth.Valid(id.SID) }, func() {
-		_ = conn.WriteControl(websocket.CloseMessage,
-			websocket.FormatCloseMessage(4001, "登录状态已失效"), time.Now().Add(time.Second))
-		_ = conn.Close()
-	})
-	defer stopWatch()
 
 	display := id.DisplayName
 	if display == "" {
 		display = id.Username
 	}
 	c := &chatClient{
-		conn: conn, userID: id.UserID, display: display,
-		uname: id.Username, role: id.Role,
+		conn: conn, send: make(chan chatEvent, chatSendQueue),
+		userID: id.UserID, display: display, uname: id.Username, role: id.Role,
 	}
+
+	/* 会话失效（改口令 / 被踢下线 / 过期）后这条长连接也要断；
+	   4001 是与前端的约定：收到就弹回登录页，而不是继续重连。 */
+	stopWatch := feat.WatchSession(func() bool { return s.auth.Valid(id.SID) }, func() {
+		c.close(4001, "登录状态已失效")
+	})
+	defer stopWatch()
+
 	s.chat.add(c)
 	defer s.chat.remove(c)
+
+	go c.writeLoop()
 
 	// hello 带上当前在线名单与最新公告，前端一次拿齐，不必再请求一次
 	hello := chatEvent{Type: "hello", Users: s.chat.peers()}
 	if notice, err := s.st.LatestNotice(); err == nil {
 		hello.Notice = notice
 	}
-	if err := c.writeJSON(hello); err != nil {
-		return
-	}
+	c.enqueue(hello)
 
-	done := make(chan struct{})
-	defer close(done)
-
-	// 心跳：WebSocket ping 帧 + 登录态复查
-	go func() {
-		ticker := time.NewTicker(chatPingEvery)
-		defer ticker.Stop()
-		recheck := time.NewTicker(chatRecheck)
-		defer recheck.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				if err := c.ping(); err != nil {
-					return
-				}
-			case <-recheck.C:
-				// 会话被撤销 / 账号被停用：立即断开，避免继续收到聊天内容
-				if s.auth.RoleOf(id.SID) == 0 {
-					_ = c.writeJSON(chatEvent{Type: "bye"})
-					_ = conn.Close()
-					return
-				}
-			}
-		}
-	}()
-
+	// 读循环只负责发现对端断开：浏览器不上行业务消息，心跳由 writeLoop 发 ping 帧。
 	_ = conn.SetReadDeadline(time.Now().Add(chatPingEvery * 3))
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(chatPingEvery * 3))
