@@ -5,6 +5,7 @@ package app
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -24,10 +25,27 @@ import (
 	"remoteassist-helper/protocol"
 )
 
-// newTestStore 在临时目录里开一个空的本地数据库（机器等级/账号等）
+// newTestStore 连接测试用 PostgreSQL（RA_TEST_PG_DSN）并清空业务表。
+// 未设置该环境变量时跳过：e2e 需要真实数据库，连不上不应让 go test 失败。
 func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "helper.db"))
+	dsn := os.Getenv("RA_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("未设置 RA_TEST_PG_DSN，跳过数据库测试")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("连接测试数据库失败: %v", err)
+	}
+	if _, err := db.Exec(`TRUNCATE users, bots, sessions, audit_log, contexts,
+		context_grants, context_requests, context_segments, replay_settings,
+		user_prefs, chat_messages RESTART IDENTITY CASCADE`); err != nil {
+		db.Close()
+		t.Fatalf("清空测试数据失败: %v", err)
+	}
+	db.Close()
+
+	st, err := store.Open(dsn)
 	if err != nil {
 		t.Fatalf("打开测试数据库失败: %v", err)
 	}
@@ -134,6 +152,21 @@ func attachDial(t *testing.T, srv *ipc.Server, botID, token string) *websocket.C
 	return conn
 }
 
+// waitOnline 等待机器进入在线列表。
+// 注册应答先于「上线登记」发出（见 uplink.serveBot：先 ack 再落库 + Register），
+// 落库改成 PostgreSQL 后多了一次网络往返，测试不能假设 ack 返回时机器已经在线。
+func waitOnline(t *testing.T, m *core.Manager, id string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.Get(id) != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("等待机器上线超时: %s", id)
+}
+
 func TestEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	prog, err := logx.NewProgramLog(dir)
@@ -162,6 +195,8 @@ func TestEndToEnd(t *testing.T) {
 	conn2, id2 := fakeClient(t, url, "Btest0001")
 	defer conn1.Close()
 	defer conn2.Close()
+	waitOnline(t, m, id1)
+	waitOnline(t, m, id2)
 
 	// --- 鉴权失败：错误令牌 ---
 	bad, _, err := websocket.DefaultDialer.Dial("ws://"+srv.Addr()+"/attach", nil)
@@ -313,6 +348,7 @@ func TestCLIFlow(t *testing.T) {
 
 	conn, id := fakeClient(t, url, "Bclitest1")
 	defer conn.Close()
+	waitOnline(t, m, id)
 
 	// 发现文件已写入
 	if data, err := os.ReadFile(filepath.Join(dir, ipc.EndpointFileName)); err != nil ||

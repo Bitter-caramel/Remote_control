@@ -65,7 +65,12 @@
       fontSize: 14,
       scrollback: 5000,
       fontFamily: 'Consolas, "Cascadia Mono", "Microsoft YaHei Mono", monospace',
-      theme: { background: "#1e1e1e" },
+      theme: {
+        background: "#0d1015",
+        foreground: "#d6dde8",
+        cursor: "#3ddc97",
+        selectionBackground: "rgba(61, 220, 151, 0.28)",
+      },
     });
     var fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -412,7 +417,7 @@
   UI.registerPanel({
     id: "term",
     name: "终端",
-    icon: "▶",
+    icon: "term",
     desc: "命令行操作",
     order: 20,
     scope: "machine",

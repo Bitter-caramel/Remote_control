@@ -4,6 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d10">
   <title>RemoteAssist 控制台</title>
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/css/app.css">
@@ -34,7 +35,9 @@
   <!-- 登录卡片：未登录时不构建任何功能面板，只显示它 -->
   <div id="login" hidden>
     <form id="login-card">
+      <div class="login-brand"><span class="login-logo">RA</span></div>
       <div class="login-title">RemoteAssist 控制台</div>
+      <div class="login-sub">远程协助 · 终端 / 桌面 / 文件</div>
       <label class="field">
         <span>账号</span>
         <input id="login-user" name="username" autocomplete="username" autofocus required>
@@ -52,6 +55,7 @@
   <script src="/vendor/addon-fit.js"></script>
   <script src="/js/registry.js"></script>
   <script src="/js/api.js"></script>
+  <script src="/js/icons.js"></script>
   <script src="/js/ctx.js"></script>
   <script src="/js/nav.js"></script>
   <script src="/js/session.js"></script>
@@ -65,6 +69,7 @@
   <script src="/js/panel-desktop.js"></script>
   <script src="/js/panel-logs.js"></script>
   <script src="/js/panel-events.js"></script>
+  <script src="/js/panel-chat.js"></script>
   <script src="/js/panel-users.js"></script>
   <script src="/js/panel-botadmin.js"></script>
   <script src="/js/panel-replay.js"></script>

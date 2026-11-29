@@ -264,7 +264,7 @@
   UI.registerPanel({
     id: "users",
     name: "用户",
-    icon: "☺",
+    icon: "users",
     order: 80,
     minRole: 3,
     mount: mount,

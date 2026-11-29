@@ -25,7 +25,7 @@ func (s *Store) UpsertBot(id, name, osName string) error {
 	now := toTS(time.Now())
 	_, err := s.db.Exec(`INSERT INTO bots
 		(id, name, os, min_role, note, first_seen, last_seen)
-		VALUES (?, ?, ?, ?, '', ?, ?)
+		VALUES ($1, $2, $3, $4, '', $5, $6)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			os = excluded.os,
@@ -42,7 +42,7 @@ func (s *Store) BotByID(id string) (*Bot, error) {
 		ls int64
 	)
 	err := s.db.QueryRow(`SELECT id, name, os, min_role, note, first_seen, last_seen
-		FROM bots WHERE id = ?`, id).Scan(&b.ID, &b.Name, &b.OS, &b.MinRole, &b.Note, &fs, &ls)
+		FROM bots WHERE id = $1`, id).Scan(&b.ID, &b.Name, &b.OS, &b.MinRole, &b.Note, &fs, &ls)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -116,15 +116,15 @@ func (s *Store) SetBotMinRole(id string, minRole int) error {
 	if !ValidRole(minRole) {
 		return errors.New("非法的机器等级")
 	}
-	return s.execAffecting(`UPDATE bots SET min_role = ? WHERE id = ?`, minRole, id)
+	return s.execAffecting(`UPDATE bots SET min_role = $1 WHERE id = $2`, minRole, id)
 }
 
 // SetBotNote 设定机器备注
 func (s *Store) SetBotNote(id, note string) error {
-	return s.execAffecting(`UPDATE bots SET note = ? WHERE id = ?`, note, id)
+	return s.execAffecting(`UPDATE bots SET note = $1 WHERE id = $2`, note, id)
 }
 
 // DeleteBot 删除机器记录（仅从列表移除，botlog 文件仍保留）
 func (s *Store) DeleteBot(id string) error {
-	return s.execAffecting(`DELETE FROM bots WHERE id = ?`, id)
+	return s.execAffecting(`DELETE FROM bots WHERE id = $1`, id)
 }

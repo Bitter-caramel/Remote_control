@@ -76,6 +76,14 @@
     });
   }
 
+  /* 面板图标：注册表里写图标键名（见 icons.js），没有就退化成字符 */
+  function panelIcon(name, cls) {
+    var box = UI.el("span", cls);
+    if (UI.icon && UI.hasIcon(name)) box.append(UI.icon(name));
+    else box.textContent = name || "·";
+    return box;
+  }
+
   /* 第三列：这台机器能做什么 */
   function renderOps(activePanelID) {
     sideHead.textContent = "";
@@ -91,7 +99,7 @@
     var box = UI.el("div", "ops");
     machinePanels().forEach(function (p) {
       var row = UI.el("div", "op" + (p.id === activePanelID ? " active" : ""));
-      row.append(UI.el("span", "op-ico", p.icon || "·"));
+      row.append(panelIcon(p.icon, "op-ico"));
       var main = UI.el("div", "op-main");
       main.append(UI.el("div", "op-name", p.name));
       if (p.desc) main.append(UI.el("div", "op-desc", p.desc));
@@ -128,12 +136,19 @@
       var cur = UI.nav ? UI.nav.botInfo() : null;
       document.title = panel.name + (cur ? " · " + (cur.name || cur.id) : "") + " · RemoteAssist";
       if (!UI.nav || !UI.nav.bot()) {
-        stage.append(UI.el("div", "placeholder", "请先在左侧选择一台机器"));
+        stage.append(UI.empty({
+          icon: "server",
+          title: "还没有选择机器",
+          hint: "在左侧「机器」一列里点一台机器，再选择要做的操作。",
+        }));
         return;
       }
       if (!cur) {
-        stage.append(UI.el("div", "placeholder",
-          "机器 " + UI.nav.bot() + " 当前不在线，请重新选择一台机器。"));
+        stage.append(UI.empty({
+          icon: "server",
+          title: UI.nav.bot() + " 当前不在线",
+          hint: "它重新上线后会出现在机器列表里；也可以直接选另一台机器。",
+        }));
         return;
       }
       dispose = panel.mount({ stage: stage, bot: cur }) || null;
@@ -173,7 +188,7 @@
 
     globalPanels().forEach(function (panel) {
       var btn = UI.el("button", "rail-item");
-      btn.append(UI.el("span", "ico", panel.icon), UI.el("span", null, panel.name));
+      btn.append(panelIcon(panel.icon, "ico"), UI.el("span", null, panel.name));
       btn.title = panel.name;
       btn.addEventListener("click", function () { activate(panel.id); });
       buttons[panel.id] = btn;
@@ -184,10 +199,7 @@
     var me = UI.session.state;
     var foot = UI.el("div", "rail-foot");
     var userBtn = UI.el("button", "rail-item");
-    userBtn.append(
-      UI.el("span", "ico", "●"),
-      UI.el("span", null, UI.session.roleName(me.role))
-    );
+    userBtn.append(panelIcon("dot", "ico"), UI.el("span", null, UI.session.roleName(me.role)));
     userBtn.title = me.displayName + "（" + me.username + "）· " +
       UI.session.roleName(me.role) + "\n点击退出登录";
     userBtn.addEventListener("click", function () { UI.session.logout(); });

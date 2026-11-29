@@ -110,7 +110,7 @@
   UI.registerPanel({
     id: "logs",
     name: "日志",
-    icon: "≡",
+    icon: "logs",
     order: 20,
     mount: mount,
   });

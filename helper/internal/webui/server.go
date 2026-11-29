@@ -22,6 +22,7 @@ package webui
 //	插件功能（features/*）：见 features.go 导入清单与各功能包注释（当前：file 文件传输）
 //	见 context_api.go：/api/bots/{id}/ctx、/api/ctx/*、/api/me/*（申请 / 授权 / 默认可看 / 我的上下文）
 //	见 replay_api.go：/api/replay/settings（命令历史回放保留策略，管理员）
+//	见 chat.go：/api/chat/*（公共运维聊天室：历史、发送、撤回、WebSocket 推送）
 //	见 admin.go：/api/users*、/api/bots/all、机器分级与备注
 
 import (
@@ -57,6 +58,7 @@ type Server struct {
 	st   *store.Store
 	auth *auth.Authenticator
 	up   websocket.Upgrader
+	chat *chatHub
 }
 
 // Register 把 Web 控制台挂到 mux 上
@@ -84,6 +86,9 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 
 	// 播报
 	mux.Handle("GET /api/events", a.RequireAuth(http.HandlerFunc(s.handleEvents)))
+
+	// 公共运维聊天室：历史 / 发送 / 撤回 / 实时推送（见 chat.go）
+	s.registerChat(mux)
 
 	// 操作上下文：列上下文 / 打开自己的上下文 / 申请 / 授权 / 默认可看
 	mux.Handle("GET /api/bots/{id}/ctx", a.RequireAuth(http.HandlerFunc(s.handleCtxList)))

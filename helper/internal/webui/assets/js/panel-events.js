@@ -121,7 +121,7 @@
   UI.registerPanel({
     id: "events",
     name: "播报",
-    icon: "◎",
+    icon: "events",
     order: 30,
     mount: mount,
   });

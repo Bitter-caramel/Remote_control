@@ -178,7 +178,7 @@
   UI.registerPanel({
     id: "replay",
     name: "回放",
-    icon: "⟲",
+    icon: "replay",
     order: 50,
     minRole: 3,
     mount: mount,

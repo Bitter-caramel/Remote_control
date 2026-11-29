@@ -1,15 +1,21 @@
 /* 机器信息：选中机器的概览与下一步入口。
    这是「机器」这一层的落地页——先看清这是什么机器、现在什么状态，
-   再决定打开终端、远程桌面还是传文件。 */
+   再决定打开终端、远程桌面还是传文件。卡片按状态分区排布，不再是一张竖排长条。 */
 (function () {
   "use strict";
 
   var UI = window.UI;
 
-  function row(label, value) {
+  function kv(label, value) {
     var line = UI.el("div", "kv");
     line.append(UI.el("span", "kv-key", label + "："), UI.el("span", "kv-val", value));
     return line;
+  }
+
+  function card(title) {
+    var box = UI.el("section", "card");
+    box.append(UI.el("div", "card-title", title));
+    return box;
   }
 
   function mount(ctx) {
@@ -22,21 +28,31 @@
     head.append(UI.el("span", "title", "机器信息"), UI.el("span", "grow"), badge);
 
     var body = UI.el("div", "stage-body form-body");
-    var cols = UI.el("div", "form-cols");
-    body.append(cols);
+    var bento = UI.el("div", "bento");
+    body.append(bento);
     stage.append(head, body);
 
-    var card = UI.section("概况");
-    var lines = UI.el("div");
-    card.append(lines);
+    /* 概况 */
+    var infoCard = card("概况");
+    var kvGrid = UI.el("div", "kv-grid");
+    infoCard.append(kvGrid);
 
-    var nextCard = UI.section("下一步");
+    /* 当前状态 */
+    var stateCard = card("当前状态");
+    var stateNum = UI.el("div", "stat-num", "在线");
+    var statRow = UI.el("div", "stat");
+    var statLabel = UI.el("span", "stat-label", "");
+    statRow.append(stateNum, statLabel);
+    stateCard.append(statRow);
+    var stateHint = UI.el("div", "tip", "");
+    stateCard.append(stateHint);
+
+    /* 下一步 */
+    var nextCard = card("下一步");
     var acts = UI.el("div", "inline wrap");
     nextCard.append(acts);
-    nextCard.append(UI.el("div", "tip",
-      "终端用于命令行操作；远程桌面可看画面并操作键鼠；文件传输用于上传与下载。"));
 
-    cols.append(card, nextCard);
+    bento.append(infoCard, stateCard, nextCard);
 
     function setBadge(text, kind) {
       badge.textContent = text;
@@ -54,21 +70,33 @@
       btn.addEventListener("click", function () { location.hash = "#" + p.id; });
       acts.append(btn);
     });
+    nextCard.append(UI.el("div", "tip",
+      "终端用于命令行操作；远程桌面可看画面并操作键鼠；文件传输用于上传与下载。"));
 
     function render(b) {
-      lines.textContent = "";
+      kvGrid.textContent = "";
+
       if (!b) {
-        lines.append(row("机器", botID));
-        lines.append(UI.el("div", "tip bad", "该机器当前不在线，等待它重新连接。"));
+        kvGrid.append(kv("机器", botID));
+        stateNum.textContent = "离线";
+        statLabel.textContent = "等待机器重新连接";
+        stateHint.textContent = "它恢复后会重新出现在左侧机器列表里。";
         setBadge("离线", "bad");
         return;
       }
-      lines.append(row("名称", b.name || "（未命名）"));
-      lines.append(row("botID", b.id));
-      lines.append(row("系统", b.os || "未知"));
-      lines.append(row("地址", b.addr || "-"));
-      lines.append(row("状态", b.buffered ? "疑似掉线（心跳缓存区）" : "在线"));
-      lines.append(row("操作上下文", (b.ctx_count || 0) + " 条"));
+
+      kvGrid.append(
+        kv("名称", b.name || "（未命名）"),
+        kv("botID", b.id),
+        kv("系统", b.os || "未知"),
+        kv("地址", b.addr || "-")
+      );
+
+      stateNum.textContent = String(b.ctx_count || 0);
+      statLabel.textContent = "条操作上下文正在使用";
+      stateHint.textContent = b.buffered
+        ? "心跳进入缓存区，画面与终端可能已经断开，建议重新连接。"
+        : "心跳正常，可以开始操作。";
       setBadge(b.buffered ? "心跳异常" : "在线", b.buffered ? "warn" : "");
     }
 
@@ -97,7 +125,7 @@
   UI.registerPanel({
     id: "info",
     name: "机器信息",
-    icon: "●",
+    icon: "info",
     desc: "概况与状态",
     order: 10,
     scope: "machine",

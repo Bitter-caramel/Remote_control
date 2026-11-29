@@ -39,15 +39,16 @@ helper/
 │   │   └── window_*.go         #     Windows 弹窗 / 非 Windows 降级
 │   ├── term/                   #   控制台原始模式（UTF-8 代码页、VT 透传、Ctrl+] 脱离键）
 │   ├── panel/                  #   主控制面板：log / bots / bot / exit（含内嵌终端降级）
-│   ├── store/                  #   本地 SQLite 数据库（账号、机器等级、会话、审计日志）
-│   │   ├── schema.sql          #     建表语句（go:embed，幂等）
-│   │   ├── store.go            #     打开/迁移、角色常量、时间与布尔转换
+│   ├── store/                  #   PostgreSQL 数据库（账号、机器等级、会话、审计、上下文、聊天室）
+│   │   ├── schema.sql          #     建表语句（go:embed，幂等；schema_version = 4）
+│   │   ├── store.go            #     连接/建表、DefaultDSN、角色常量、时间与布尔转换
 │   │   ├── users.go            #     账号 CRUD、口令/角色/停用（改动即失效旧令牌）
 │   │   ├── bots.go             #     机器登记与可见等级 min_role
 │   │   ├── context.go          #     操作上下文、访问授权、接续申请、用户偏好（默认可看）
 │   │   ├── replay.go           #     段回放与保留策略（context_segments / replay_settings）
 │   │   ├── sessions.go         #     登录会话与撤销
-│   │   └── audit.go            #     审计日志（登录、管理操作等）
+│   │   ├── chat.go             #     运维聊天室消息：写入、翻页查询、撤回
+│   │   └── audit.go            #     审计日志（登录、管理操作、聊天室告警/公告等）
 │   ├── auth/                   #   登录鉴权
 │   │   ├── password.go         #     PBKDF2-HMAC-SHA256 口令哈希（每账号随机盐、常量时间校验）
 │   │   ├── token.go            #     HS256 会话令牌（自实现最小 JWT）
@@ -59,11 +60,12 @@ helper/
 │       ├── events.go           #     播报历史接口（按机器等级过滤）
 │       ├── context_api.go      #     操作上下文接口：列表/开新、观看与接续申请、授权、默认可看
 │       ├── replay_api.go       #     命令历史回放接口（段查询、保留策略设置）
+│       ├── chat.go             #     运维聊天室：历史翻页 / 发送 / 撤回 / WS 推送 / 斜杠命令
 │       ├── features.go         #     功能插件装配（空白导入 features/* 触发 init 自注册）
 │       ├── feat/               #     功能插件注册表与依赖注入（Manifest / MountAll）
 │       ├── features/           #     已注册功能插件子包
 │       │   └── file/           #       文件传输：put/get 分片通道（投放 / 下载）
-│       └── assets/             #     index.html / css / js / vendor(xterm.js)
+│       └── assets/             #     index.html / css / js（含 panel-chat.js）/ vendor(xterm.js)
 ├── protocol/
 │   └── message.go              # 与用户端共用的消息协议（JSON，字节流用 base64 承载）
 └── logx/
@@ -79,12 +81,15 @@ helper/
 logs/
 ├── program.log                 # 程序运行日志（正确 + 错误）
 ├── agent_endpoint.json         # 本地 CLI/Agent 接入点（地址 + 随机令牌），退出时删除
-├── helper.db                   # 本地 SQLite：账号、机器等级、登录会话、审计日志（WAL 模式）
 ├── helper.key                  # 会话令牌签名密钥（首次启动随机生成，权限 0600，勿泄露/勿提交）
 ├── bots.log                    # 所有连接过的主机：时间 | botID | 名称 | 系统 | 地址 | botlog
 └── botlogs/
     └── <botID>.log             # 每台机器的专属日志（命令 + 回显，心跳不写入）
 ```
+
+> 账号、机器等级、会话、审计、操作上下文与聊天室消息**不在 logs/ 里**，而是存在 PostgreSQL：
+> 默认连本机 `5432` 的 `remoteassist` 库（账号 `ra` / 口令 `ra`），可用环境变量 `RA_PG_DSN` 覆盖；
+> 建表见 `internal/store/schema.sql`，由程序启动时幂等执行，无需手工建表。
 
 ---
 
@@ -95,6 +100,11 @@ logs/
 ### 前置要求
 
 - Go 1.21+（推荐最新稳定版）
+- **PostgreSQL**：程序启动就要连库（账号、审计、上下文、聊天室都在库里），连不上会直接报错退出。
+  本机现成的 docker 容器 `ra-pg`（`postgres:16-alpine`，账号 `ra` / 口令 `ra`、库 `remoteassist`、
+  端口 `5432`、数据卷 `ra_pgdata`）用 `docker start ra-pg` 启动即可；该容器**未设置开机自启**，
+  机器重启后需要手动拉起。要换库请设置环境变量 `RA_PG_DSN`
+  （如 `postgres://用户:口令@主机:5432/库名?sslmode=disable`），并保证库已建好——表由程序自动创建。
 
 ### 编译为 exe（Windows）
 
@@ -283,8 +293,10 @@ http://<协助者机器的 IP>:8080/
 > ======================================================================
 > ```
 >
-> 忘记口令时的重置办法：停掉程序，删除 `logs/helper.db`（会一并清空账号与审计），
-> 下次启动重新创建初始管理员（仍是 admin / admin123）。
+> 忘记口令时的重置办法：口令是加盐哈希、不能用 SQL 直接改，最省事的办法是清空账号表。
+> 停掉程序后连库执行 `TRUNCATE users CASCADE`（会一并清空账号、会话与授权），
+> 下次启动重新创建初始管理员（仍是 admin / admin123）。注意此时**没有数据库文件可删**，
+> 数据库由 PostgreSQL 容器 `ra-pg` 提供。详见仓库根目录的 `操作数据库.md`。
 
 - **登录**：打开页面先出现登录框，输入账号 / 口令后进入控制台。
   登录态保存在 `httpOnly` Cookie 里（`SameSite=Strict`），脚本读不到、也不会随第三方站点发送。
@@ -293,6 +305,10 @@ http://<协助者机器的 IP>:8080/
 - **终端**：主区是一整块真终端（xterm.js），不是聊天式发送框。第二列列出当前在线机器，
   点开即可操作，按键直接透传到远端 shell，体验与 `bot [ID]` 弹窗完全一致。
 - **日志**：可直接查看 programlog / botslog / 每台机器的终端录像，无需去翻 `logs/` 目录。
+- **聊天室**：公共运维频道（单频道，导航栏排在「日志」之前）。所有已登录账号都能发言，
+  历史存在 PostgreSQL；**告警**（普通用户及以上，可 `@机器ID`）与**公告**（仅管理员，
+  界面置顶）两种特殊消息；支持斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`。
+  实时消息走 `WS /api/chat/ws`（只推送），发送 / 撤回走 REST，消息可由本人或管理员撤回。
 - **离线可用**：前端（含 xterm.js）全部内嵌在 `helper.exe` 里，不依赖外网 CDN。
 - **扩展方式**：前端功能模块通过 `registerPanel()` 自注册，外壳只读注册表，
   新增功能不需要改外壳（见 `internal/webui/assets/js/`）。底部面板同理，用 `UI.dock.register()` 注册标签页。
@@ -387,13 +403,13 @@ const (
    每次启动重新生成的随机令牌，本机其它程序无法随意接入。
 
 4. **浏览器控制台已启用登录鉴权**：WebUI 的 `/api/*` 需要登录，账号口令以
-   PBKDF2-HMAC-SHA256（每账号独立随机盐）哈希后存入本地 `helper.db`，
+   PBKDF2-HMAC-SHA256（每账号独立随机盐）哈希后存入 PostgreSQL 的 `users` 表，
    会话令牌用 HS256 签名并以 `httpOnly` Cookie 下发；用户端接入的 `/ws` 仍不校验身份。
    但**链路没有 TLS**，口令与 Cookie 在网络上以明文传输，且 WebSocket 升级时只做了同源校验。
    若必须在不可信网络中部署，请用防火墙限制来源 IP、或在前面加一层带 TLS 的反向代理，
    并优先通过 SSH 隧道 / VPN 访问，不要直接暴露 8080。
-   另注意：`logs/helper.key`（令牌签名密钥）与 `logs/helper.db` 属于敏感文件，
-   已加入 `.gitignore`，请勿泄露或提交到版本库。
+   另注意：`logs/helper.key`（令牌签名密钥，已加入 `.gitignore`）与数据库连接串 `RA_PG_DSN`
+   里的账号口令同为敏感信息，请勿泄露或提交到版本库。
 
 5. **权限控制**：用户端的执行权限等同于其运行身份。请务必阅读 `user/README.md`，
    指导被协助方用最小权限原则运行程序，避免授予不必要的管理员权限。
@@ -423,7 +439,8 @@ A：① 访问的是**本机的 IP**而不是 `127.0.0.1`（除非就在本机�
 **Q：控制台要登录吗？初始口令是什么？**
 A：**需要登录**。首次启动会自动创建管理员 `admin`，默认口令固定为 **`admin123`**；
 请尽快登录后在「用户管理」里修改口令，也可新增其他账号。
-忘记口令时可停掉程序、删除 `logs/helper.db` 后重启，重新创建初始管理员（会清空已有账号与审计）。
+忘记口令时可停掉程序，连库执行 `TRUNCATE users CASCADE` 后重启，重新创建初始管理员
+（会清空已有账号与审计）；具体命令见仓库根目录的 `操作数据库.md`。
 
 **Q：观察者登录后为什么打字没反应？**
 A：观察者（角色 1）是只读身份，终端可以旁观但输入会被服务端丢弃。需要操作权限请联系管理员提升角色。

@@ -25,6 +25,8 @@ const (
 	ActionFileGet      = "file_get"      // 从被控端下载文件
 	ActionRDConnect    = "rd_connect"    // 接入远程桌面
 	ActionRDControl    = "rd_control"    // 取得远程桌面操控权
+	ActionChatAlert    = "chat_alert"    // 在聊天室发布告警
+	ActionChatNotice   = "chat_notice"   // 在聊天室发布公告
 )
 
 // AuditEntry 一条审计记录
@@ -48,7 +50,7 @@ func (s *Store) Audit(e AuditEntry) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO audit_log
 		(at, user_id, username, action, target, detail, ip)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		toTS(at), e.UserID, e.Username, e.Action, e.Target, e.Detail, e.IP)
 	return err
 }
@@ -59,7 +61,7 @@ func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
 		limit = 200
 	}
 	rows, err := s.db.Query(`SELECT id, at, user_id, username, action, target, detail, ip
-		FROM audit_log ORDER BY id DESC LIMIT ?`, limit)
+		FROM audit_log ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

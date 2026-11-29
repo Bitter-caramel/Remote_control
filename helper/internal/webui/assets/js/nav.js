@@ -89,7 +89,12 @@
     rendered = signature();
     bodyEl.textContent = "";
     if (bots.length === 0) {
-      bodyEl.append(UI.el("div", "empty", "当前没有机器在线"));
+      bodyEl.append(UI.empty({
+        icon: "server",
+        title: "没有机器在线",
+        hint: "在被控机上运行 user.exe 接入后，它会出现在这里。",
+      }));
+      setStatus("0 台在线", false);
       return;
     }
 

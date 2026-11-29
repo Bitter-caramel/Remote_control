@@ -2,18 +2,13 @@ package store
 
 import (
 	"bytes"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 // 回放相关 SQL 无法靠编译发现错误，这里覆盖：落段、按序取回、按条数/按天数裁剪。
 func TestReplaySegmentsAndRetention(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("打开数据库失败: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	u, err := s.CreateUser("alice", "爱丽丝", "h", "s", 1, RoleOperator)
 	if err != nil {
@@ -70,7 +65,7 @@ func TestReplaySegmentsAndRetention(t *testing.T) {
 	}
 
 	// 按天数裁剪：把现有段改成 3 天前，再关到 1 天并落一段触发清理
-	if _, err := s.db.Exec(`UPDATE context_segments SET at = ?`, toTS(time.Now().AddDate(0, 0, -3))); err != nil {
+	if _, err := s.db.Exec(`UPDATE context_segments SET at = $1`, toTS(time.Now().AddDate(0, 0, -3))); err != nil {
 		t.Fatalf("改时间失败: %v", err)
 	}
 	if _, err := s.SaveReplaySettings(ReplaySettings{Mode: ReplayByDays, MaxDays: 1}); err != nil {

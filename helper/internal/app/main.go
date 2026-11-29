@@ -37,7 +37,6 @@ import (
 const (
 	ListenAddr = ":8080"      // 对外监听端口（Web 控制台与用户端接入共用）
 	LogDir     = "logs"       // 日志目录（program.log / bots.log / botlogs/<botID>.log）
-	DBFile     = "helper.db"  // 数据库文件名（放在日志目录下）
 	KeyFile    = "helper.key" // 令牌签名密钥文件名（权限 0600）
 )
 
@@ -66,15 +65,20 @@ func Run() {
 	defer prog.Close()
 	botslog := logx.NewBotsLog(LogDir)
 
-	// 本地数据库：账号与权限、机器等级、登录会话、审计日志
-	st, err := store.Open(filepath.Join(LogDir, DBFile))
+	// PostgreSQL：账号与权限、机器等级、登录会话、审计、聊天室。
+	// 连接串用环境变量 RA_PG_DSN 覆盖，默认连本机 docker 容器 ra-pg。
+	st, err := store.Open(os.Getenv("RA_PG_DSN"))
 	if err != nil {
-		prog.Error("打开数据库失败: %v", err)
-		fatalWait("打开数据库失败：%v\n（数据库位于 %s，若文件损坏可将其删除后重启，账号需重建）",
-			err, filepath.Join(LogDir, DBFile))
+		prog.Error("连接数据库失败: %v", err)
+		fatalWait(`连接数据库失败：%v
+请确认 PostgreSQL 已启动并已创建数据库（默认 %s），
+需要换库时先设置环境变量再启动，例如 PowerShell 执行
+    $env:RA_PG_DSN='postgres://用户:口令@127.0.0.1:5432/库名?sslmode=disable'; .\helper.exe`,
+			err, store.DefaultDSN)
 		return
 	}
 	defer st.Close()
+	prog.Info("数据库已连接: %s", st.DSN())
 
 	// 令牌签名密钥：首次启动自动生成，之后必须保持不变，
 	// 否则所有已登录用户的令牌会立刻失效

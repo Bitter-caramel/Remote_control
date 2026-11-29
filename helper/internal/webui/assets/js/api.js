@@ -69,6 +69,18 @@
     replaySettings: () => request("GET", "/api/replay/settings"),
     setReplaySettings: (cfg) => request("POST", "/api/replay/settings", cfg),
 
+    /* 公共运维聊天室 */
+    chatMessages: (before, limit) => {
+      const q = [];
+      if (before) q.push("before=" + encodeURIComponent(before));
+      if (limit) q.push("limit=" + encodeURIComponent(limit));
+      return request("GET", "/api/chat/messages" + (q.length ? "?" + q.join("&") : ""));
+    },
+    chatSend: (kind, text, botID) =>
+      request("POST", "/api/chat/send", { kind: kind || "text", text: text, bot_id: botID || "" }),
+    chatDelete: (id) =>
+      request("DELETE", "/api/chat/messages/" + encodeURIComponent(id)),
+
     /* 机器管理（管理员） */
     botsAll: () => request("GET", "/api/bots/all"),
     setBotMinRole: (id, minRole) =>
@@ -158,6 +170,26 @@
     return node;
   }
 
+  /* 空状态：图标 + 一句结论 + 一句下一步怎么做（+ 可选按钮）。
+     只有「暂无数据」四个字是没人愿意看的，所以统一走这里。 */
+  function empty(opts) {
+    const box = el("div", "empty-state");
+    const o = opts || {};
+    if (window.UI.icon && o.icon) {
+      const ico = el("div", "empty-ico");
+      ico.append(window.UI.icon(o.icon));
+      box.append(ico);
+    }
+    if (o.title) box.append(el("div", "empty-title", o.title));
+    if (o.hint) box.append(el("div", "empty-hint", o.hint));
+    if (o.action) {
+      const btn = el("button", "icon-btn empty-act", o.action);
+      btn.addEventListener("click", o.onAction || function () {});
+      box.append(btn);
+    }
+    return box;
+  }
+
   window.UI = window.UI || {};
   window.UI.api = api;
   window.UI.ROLES = ROLES;
@@ -168,4 +200,5 @@
   window.UI.field = field;
   window.UI.section = section;
   window.UI.clickable = clickable;
+  window.UI.empty = empty;
 })();

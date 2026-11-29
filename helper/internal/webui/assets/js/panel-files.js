@@ -39,7 +39,7 @@
   UI.registerPanel({
     id: "files",
     name: "文件传输",
-    icon: "⇅",
+    icon: "files",
     desc: "上传与下载",
     order: 40,
     scope: "machine",

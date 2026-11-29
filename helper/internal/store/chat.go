@@ -1,0 +1,139 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// chat.go：公共运维聊天室的消息持久化。
+//
+// 只存消息本身：在线成员、输入状态等瞬时信息由 webui 的聊天室 Hub 维护，
+// 不进库。消息里冗余保存发送者当时的账号/显示名/角色，账号改名或删除后
+// 历史记录仍保持原样，不会变成「未知用户」。
+
+// 消息类型
+const (
+	ChatText   = "text"   // 普通发言
+	ChatAlert  = "alert"  // 告警（可指向某台机器）
+	ChatNotice = "notice" // 公告（管理员发布，界面置顶展示）
+)
+
+// ValidChatKind 是否为可主动发送的消息类型
+func ValidChatKind(kind string) bool {
+	return kind == ChatText || kind == ChatAlert || kind == ChatNotice
+}
+
+// ChatMessage 一条聊天室消息
+type ChatMessage struct {
+	ID          int64     `json:"id"`
+	Kind        string    `json:"kind"`
+	UserID      int64     `json:"user_id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+	Role        int       `json:"role"`
+	RoleName    string    `json:"role_name"`
+	Body        string    `json:"body"`
+	BotID       string    `json:"bot_id"` // 告警指向的机器，可为空
+	At          time.Time `json:"at"`
+}
+
+const chatCols = `id, kind, user_id, username, display_name, role, body, bot_id, created_at`
+
+func scanChat(row interface{ Scan(...any) error }) (*ChatMessage, error) {
+	var (
+		m  ChatMessage
+		at int64
+	)
+	if err := row.Scan(&m.ID, &m.Kind, &m.UserID, &m.Username, &m.DisplayName,
+		&m.Role, &m.Body, &m.BotID, &at); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	m.RoleName = RoleName(m.Role)
+	m.At = fromTS(at)
+	return &m, nil
+}
+
+// AppendChat 落一条消息并返回入库后的完整记录（含自增 ID）
+func (s *Store) AppendChat(m ChatMessage) (*ChatMessage, error) {
+	at := m.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO chat_messages
+		(kind, user_id, username, display_name, role, body, bot_id, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id`,
+		m.Kind, m.UserID, m.Username, m.DisplayName, m.Role, m.Body, m.BotID,
+		toTS(at)).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	m.ID = id
+	m.At = fromTS(toTS(at))
+	m.RoleName = RoleName(m.Role)
+	return &m, nil
+}
+
+// ChatByID 按 ID 取消息
+func (s *Store) ChatByID(id int64) (*ChatMessage, error) {
+	return scanChat(s.db.QueryRow(`SELECT `+chatCols+` FROM chat_messages WHERE id = $1`, id))
+}
+
+// ListChat 取历史消息，按时间正序返回（前端直接 append）。
+// beforeID > 0 表示「比这条更早的」，用于向上翻页；0 表示最新一页。
+func (s *Store) ListChat(beforeID int64, limit int) ([]ChatMessage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	query := `SELECT ` + chatCols + ` FROM chat_messages ORDER BY id DESC LIMIT $1`
+	args := []any{limit}
+	if beforeID > 0 {
+		query = `SELECT ` + chatCols + ` FROM chat_messages WHERE id < $1 ORDER BY id DESC LIMIT $2`
+		args = []any{beforeID, limit}
+	}
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// 倒序取（保证取到的是最近 N 条），再反转成时间正序
+	list := make([]ChatMessage, 0, limit)
+	for rows.Next() {
+		m, err := scanChat(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	return list, nil
+}
+
+// LatestNotice 最新一条公告（没有则返回 ErrNotFound）
+func (s *Store) LatestNotice() (*ChatMessage, error) {
+	return scanChat(s.db.QueryRow(`SELECT ` + chatCols + ` FROM chat_messages
+		WHERE kind = 'notice' ORDER BY id DESC LIMIT 1`))
+}
+
+// DeleteChat 删除一条消息并返回被删记录（调用方据此广播撤回）。
+func (s *Store) DeleteChat(id int64) (*ChatMessage, error) {
+	m, err := s.ChatByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.execAffecting(`DELETE FROM chat_messages WHERE id = $1`, id); err != nil {
+		return nil, err
+	}
+	return m, nil
+}

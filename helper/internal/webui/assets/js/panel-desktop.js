@@ -632,7 +632,7 @@
   UI.registerPanel({
     id: "desktop",
     name: "远程桌面",
-    icon: "▣",
+    icon: "desktop",
     desc: "画面与键鼠",
     order: 30,
     scope: "machine",
