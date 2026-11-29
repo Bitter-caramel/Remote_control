@@ -330,7 +330,13 @@
         ws = null;
         hideBanner();
         mode = "observer";
-        setStatus("连接已断开（点击左侧机器可重连）", "bad");
+        setStatus("连接已断开", "bad");
+        if (!curCtx) return;
+        /* 断线后不必重新选机器：同一个上下文直接重连即可 */
+        showBanner("与 " + currentBotID + " 的终端连接已断开。", "bad", [{
+          label: "重连",
+          onClick: function () { connect(curCtx.ctxID); },
+        }]);
       };
     }
 

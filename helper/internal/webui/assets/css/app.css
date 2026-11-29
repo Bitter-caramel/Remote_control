@@ -28,6 +28,7 @@
 
   /* 强调与状态 */
   --accent: #3ddc97;
+  --accent-deep: #1f9c6c;
   --accent-weak: rgba(61, 220, 151, 0.12);
   --accent-line: rgba(61, 220, 151, 0.38);
   --on-accent: #06231a;
@@ -35,12 +36,20 @@
   --warn: #f0a93b;
   --warn-weak: rgba(240, 169, 59, 0.14);
   --warn-line: rgba(240, 169, 59, 0.35);
+  --on-warn: #1a1206;
 
   --danger: #ff6b6b;
   --danger-weak: rgba(255, 107, 107, 0.14);
   --danger-line: rgba(255, 107, 107, 0.35);
+  --on-danger: #fff;
 
   --term-bg: #0d1015;
+  /* 远程桌面画布：纯黑，与被控端画面的黑边一致 */
+  --canvas-bg: #000;
+
+  /* 滚动条 */
+  --scroll-thumb: #2b3240;
+  --scroll-thumb-hover: #3a4354;
 
   /* 尺寸 */
   --header-h: 56px;
@@ -131,8 +140,8 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: linear-gradient(160deg, var(--accent), #1f9c6c);
-  color: #04120c;
+  background: linear-gradient(160deg, var(--accent), var(--accent-deep));
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -197,7 +206,7 @@ body {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
   font-size: 10px;
   font-weight: 600;
   line-height: 15px;
@@ -207,7 +216,7 @@ body {
 }
 .rail-badge.hot {
   background: var(--warn);
-  color: #1a1206;
+  color: var(--on-warn);
 }
 .rail-badge[hidden] {
   display: none;
@@ -565,7 +574,7 @@ body {
   border-color: var(--danger-line);
 }
 .icon-btn.danger:hover {
-  color: #fff;
+  color: var(--on-danger);
   background: var(--danger);
   border-color: var(--danger);
 }
@@ -1071,7 +1080,7 @@ input[type="checkbox"] {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: #000;
+  background: var(--canvas-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1085,7 +1094,7 @@ input[type="checkbox"] {
   object-fit: contain;
   outline: none;
   display: block;
-  background: #000;
+  background: var(--canvas-bg);
 }
 
 /* 操控时隐藏本地指针：被控端画面里已经画了真实指针 */
@@ -1552,7 +1561,7 @@ input[type="checkbox"] {
 .chat-item.mine .chat-bubble {
   background: var(--accent);
   border-color: var(--accent);
-  color: #06120d;
+  color: var(--on-accent);
 }
 .chat-item.mine .chat-bubble::before {
   left: auto;
@@ -1936,8 +1945,8 @@ input[type="checkbox"] {
   width: 38px;
   height: 38px;
   border-radius: 12px;
-  background: linear-gradient(160deg, var(--accent), #1f9c6c);
-  color: #04120c;
+  background: linear-gradient(160deg, var(--accent), var(--accent-deep));
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.5px;
@@ -2032,7 +2041,7 @@ input[type="checkbox"] {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2b3240 transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -2043,13 +2052,13 @@ input[type="checkbox"] {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2b3240;
+  background: var(--scroll-thumb);
   border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4354;
+  background: var(--scroll-thumb-hover);
   background-clip: padding-box;
   border: 2px solid transparent;
 }
