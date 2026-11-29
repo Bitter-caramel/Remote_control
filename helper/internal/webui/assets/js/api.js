@@ -123,18 +123,20 @@
       request("POST", "/api/chat/send", { kind: kind || "text", text: text, bot_id: botID || "" }),
     chatDelete: (id) =>
       request("DELETE", "/api/chat/messages/" + encodeURIComponent(id)),
-    /* 聊天室文件：multipart 上传。用 XHR 而不是 fetch，是为了拿到上传进度；
+    /* 聊天室文件：multipart 上传。用 XHR 而不是 fetch，是为了拿到上传进度、
+       也为了能中途取消（返回的 Promise 带 abort()）。取消时 reject 的错误带 canceled=true，
+       调用方据此区分「用户取消」和「真失败」。
        上传成功后返回 {messages:[文件消息]}，与 WS 广播的是同一条（前端按 ID 去重）。 */
-    chatUpload: (file, onProgress) =>
-      new Promise(function (resolve, reject) {
-        var xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/chat/upload");
-        xhr.responseType = "text";
-        if (xhr.upload && onProgress) {
-          xhr.upload.onprogress = function (e) {
-            if (e.lengthComputable) onProgress(e.loaded, e.total);
-          };
-        }
+    chatUpload: (file, onProgress) => {
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/chat/upload");
+      xhr.responseType = "text";
+      if (xhr.upload && onProgress) {
+        xhr.upload.onprogress = function (e) {
+          if (e.lengthComputable) onProgress(e.loaded, e.total);
+        };
+      }
+      var promise = new Promise(function (resolve, reject) {
         xhr.onload = function () {
           var data = null;
           try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
@@ -152,10 +154,20 @@
         xhr.onerror = function () {
           reject(new Error("无法连接服务器，请检查网络"));
         };
+        xhr.onabort = function () {
+          var err = new Error("已取消上传");
+          err.canceled = true;
+          reject(err);
+        };
         var fd = new FormData();
         fd.append("file", file, file.name);
         xhr.send(fd);
-      }),
+      });
+      promise.abort = function () {
+        try { xhr.abort(); } catch (e) { /* 已经结束则忽略 */ }
+      };
+      return promise;
+    },
 
     /* 机器管理（管理员） */
     botsAll: () => request("GET", "/api/bots/all"),

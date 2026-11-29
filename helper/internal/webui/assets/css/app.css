@@ -1908,6 +1908,28 @@ input[type="checkbox"] {
   color: var(--accent);
   white-space: nowrap;
 }
+.chat-upload-cancel {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+/* 拖拽发送：拖文件进聊天区时盖一层虚线提示，松开即上传 */
+.chat-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  background: rgba(6, 12, 20, 0.62);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none; /* 让 drop 事件落在聊天区本身 */
+}
+.chat-drop[hidden] {
+  display: none;
+}
 
 /* 图片预览浮层：铺满窗口，Esc 或点空白关闭 */
 .chat-viewer {

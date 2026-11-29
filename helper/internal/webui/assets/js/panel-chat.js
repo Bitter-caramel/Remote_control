@@ -111,6 +111,12 @@
 
     var body = UI.el("div", "chat-body");
 
+    /* 拖拽发送的提示遮罩：拖文件进聊天区时出现，松开即上传 */
+    var dropMask = UI.el("div", "chat-drop");
+    dropMask.hidden = true;
+    dropMask.append(UI.el("div", "chat-drop-text", "松开即可发送文件"));
+    body.append(dropMask);
+
     /* 图片预览浮层：点缩略图看大图，可另存。
        原图与缩略图是同一个 URL，服务端标了 immutable 缓存，重复打开不再下载。 */
     var viewer = UI.el("div", "chat-viewer");
@@ -147,6 +153,8 @@
     fileInput.type = "file";
     fileInput.hidden = true;
     var uploadInfo = UI.el("span", "chat-upload", "");
+    var cancelBtn = UI.el("button", "mini-btn chat-upload-cancel", "取消");
+    cancelBtn.hidden = true;
     var modeSel = UI.el("select", "input chat-mode-sel");
     modeSel.title = "消息类型";
     var botSel = null;
@@ -180,7 +188,7 @@
     }
     tools.append(fileBtn, fileInput, modeSel);
     if (botSel) tools.append(botSel);
-    tools.append(UI.el("span", "grow"), uploadInfo, hint);
+    tools.append(UI.el("span", "grow"), uploadInfo, cancelBtn, hint);
 
     var input = document.createElement("textarea");
     input.className = "input chat-input";
@@ -454,6 +462,7 @@
       a.href = url;
       a.download = name; // 同源且服务端也是 attachment，双保险
       a.title = "下载 " + name;
+      a.addEventListener("click", function (ev) { downloadFile(m, ev); });
       a.append(UI.el("span", "chat-file-ext", extText(name)));
       var info = UI.el("span", "chat-file-info");
       info.append(UI.el("span", "chat-file-name", name),
@@ -481,6 +490,38 @@
       if (e.target === viewer) closeViewer(); // 点空白处关闭
     });
     viewerClose.addEventListener("click", closeViewer);
+
+    /* 下载前先探测一次：文件被清理或网络断了时给一句提示，
+       而不是把浏览器带到一段 JSON 错误页上。探测通过再交给浏览器原生下载。 */
+    async function downloadFile(m, ev) {
+      ev.preventDefault();
+      var url = fileURL(m.file_id);
+      try {
+        var res = await fetch(url, { method: "HEAD", cache: "no-store" });
+        if (res.status === 401) {
+          UI.session.expired();
+          return;
+        }
+        if (!res.ok) {
+          var msg = "HTTP " + res.status;
+          try {
+            var data = await res.json();
+            if (data && data.error) msg = data.error;
+          } catch (e) { /* 非 JSON 的错误页就用状态码 */ }
+          showTip("下载失败：" + msg);
+          return;
+        }
+      } catch (e) {
+        showTip("下载失败：网络异常，请检查连接");
+        return;
+      }
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = m.file_name || "文件";
+      document.body.append(a);
+      a.click();
+      a.remove();
+    }
 
     function makeItem(m, prev) {
       if (m.kind === "system") {
@@ -794,44 +835,136 @@
       }
     }
 
-    /* ---------- 发送文件 ---------- */
+    /* ---------- 发送文件（选择 / 粘贴 / 拖拽） ---------- */
 
+    var uploadQueue = []; // 待上传文件：多选或一次拖入多个时依次上传
+    var uploadReq = null; // 当前上传请求，可取消
     var uploading = false;
 
-    /* 上传走 XHR（能显示进度），成功后服务端会广播同一条消息：
+    // 单个文件超限时只提示并跳过，不影响同一批里的其它文件
+    function enqueueFiles(files) {
+      Array.prototype.forEach.call(files || [], function (f) {
+        if (!f) return;
+        if (f.size > MAX_FILE) {
+          showTip("跳过「" + (f.name || "文件") + "」：文件过大（最大 50MB）");
+          return;
+        }
+        uploadQueue.push(f);
+      });
+      pumpUpload();
+    }
+
+    function pumpUpload() {
+      if (uploading || uploadQueue.length === 0) return;
+      uploadCurrent(uploadQueue.shift());
+    }
+
+    /* 上传走 XHR：能显示进度、能取消。成功后服务端会广播同一条消息，
        在线时由 WS 收到，离线时用响应里的消息补进来，appendMessage 按 ID 去重。 */
-    async function uploadFile(file) {
-      if (uploading || !file) return;
-      if (file.size > MAX_FILE) {
-        showTip("文件过大（最大 50MB）");
-        return;
-      }
+    async function uploadCurrent(file) {
       uploading = true;
       fileBtn.disabled = true;
+      cancelBtn.hidden = false;
       uploadInfo.textContent = "正在上传 " + file.name + "…";
+      var canceled = false;
+      var req = UI.api.chatUpload(file, function (loaded, total) {
+        if (disposed || !total) return;
+        uploadInfo.textContent = "正在上传 " + file.name + " " +
+          Math.floor(loaded * 100 / total) + "%";
+      });
+      uploadReq = req;
       try {
-        var res = await UI.api.chatUpload(file, function (loaded, total) {
-          if (disposed || !total) return;
-          uploadInfo.textContent = "正在上传 " + file.name + " " +
-            Math.floor(loaded * 100 / total) + "%";
-        });
+        var res = await req;
+        if (disposed) return;
         ((res && res.messages) || []).forEach(function (m) { appendMessage(m); });
       } catch (e) {
-        if (!disposed) {
-          showTip("上传失败：" + e.message, function () { uploadFile(file); });
+        canceled = !!(e && e.canceled);
+        uploadQueue = []; // 取消或失败都清空排队，避免用户误以为还会继续传
+        if (disposed) return;
+        if (canceled) {
+          showTip("已取消上传「" + file.name + "」");
+        } else {
+          showTip("上传失败：" + e.message, function () { uploadCurrent(file); });
         }
       } finally {
+        uploadReq = null;
         uploading = false;
-        fileBtn.disabled = false;
-        uploadInfo.textContent = "";
+        if (!canceled && !disposed) pumpUpload();
+        if (!disposed) {
+          fileBtn.disabled = false;
+          cancelBtn.hidden = true;
+          uploadInfo.textContent = "";
+        }
       }
     }
 
+    cancelBtn.addEventListener("click", function () {
+      if (uploadReq && uploadReq.abort) uploadReq.abort();
+    });
+
     fileBtn.addEventListener("click", function () { fileInput.click(); });
     fileInput.addEventListener("change", function () {
-      var f = fileInput.files && fileInput.files[0];
+      enqueueFiles(fileInput.files);
       fileInput.value = ""; // 允许连续选同一个文件
-      if (f) uploadFile(f);
+    });
+
+    /* 粘贴截图直接发送：剪贴板里有文件时不再把内容贴进输入框 */
+    input.addEventListener("paste", function (e) {
+      var dt = e.clipboardData;
+      if (!dt) return;
+      var files = Array.prototype.slice.call(dt.files || []);
+      if (files.length === 0 && dt.items) {
+        for (var i = 0; i < dt.items.length; i++) {
+          if (dt.items[i].kind !== "file") continue;
+          var f = dt.items[i].getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length === 0) return;
+      e.preventDefault();
+      enqueueFiles(files);
+    });
+
+    /* 拖拽文件到聊天区：整个面板都拦下默认行为，避免浏览器直接打开文件；
+       遮罩只盖消息区，提示更聚焦。dragenter/leave 会在子元素间反复触发，用计数抵消。 */
+    var dragDepth = 0;
+
+    function hasFileDrag(e) {
+      var dt = e.dataTransfer;
+      if (!dt || !dt.types) return false;
+      for (var i = 0; i < dt.types.length; i++) {
+        if (dt.types[i] === "Files") return true;
+      }
+      return false;
+    }
+
+    function hideDropMask() {
+      dragDepth = 0;
+      dropMask.hidden = true;
+    }
+
+    stage.addEventListener("dragenter", function (e) {
+      if (!hasFileDrag(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      dropMask.hidden = false;
+    });
+    stage.addEventListener("dragover", function (e) {
+      if (!hasFileDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      dropMask.hidden = false;
+    });
+    stage.addEventListener("dragleave", function (e) {
+      if (!hasFileDrag(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) hideDropMask();
+    });
+    stage.addEventListener("drop", function (e) {
+      if (!hasFileDrag(e)) return;
+      e.preventDefault();
+      hideDropMask();
+      enqueueFiles(e.dataTransfer.files);
     });
 
     /* ---------- 历史与实时通道 ---------- */
@@ -1104,6 +1237,8 @@
 
     return function dispose() {
       disposed = true;
+      uploadQueue = [];
+      if (uploadReq && uploadReq.abort) uploadReq.abort();
       if (tipTimer) clearTimeout(tipTimer);
       if (offEvent) offEvent();
       if (offStatus) offStatus();
