@@ -202,8 +202,10 @@
     if (started) activate(location.hash.slice(1));
   });
 
+  /* 返回 false 表示外壳已在运行（登录态失效后重新登录的场景：
+     旧面板与旧数据都还挂在页面上，调用方应整体刷新而不是重复构建）。 */
   UI.startShell = function () {
-    if (started) return;
+    if (started) return false;
     started = true;
 
     rail.append(UI.el("div", "brand", "RA"));
@@ -246,6 +248,7 @@
 
     var first = machinePanels()[0] || globalPanels()[0];
     activate(location.hash.slice(1) || (first && first.id));
+    return true;
   };
 
   /* 导航角标 API：面板按自己的 ID 上报数字，不关心外壳怎么画；

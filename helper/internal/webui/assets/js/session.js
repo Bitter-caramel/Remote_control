@@ -68,7 +68,9 @@
       try {
         applyUser(await UI.api.login(userInput.value.trim(), passInput.value));
         hideLogin();
-        UI.startShell();
+        /* 外壳已启动说明这是会话失效后的重新登录：旧面板、旧连接都还在，
+           原地接着用会看到上一个账号的残留数据，因此整体刷新重来。 */
+        if (!UI.startShell()) location.reload();
       } catch (e) {
         setMsg(e.message || "登录失败");
       } finally {
