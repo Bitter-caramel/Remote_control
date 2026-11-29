@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 )
 
@@ -35,9 +37,12 @@ func LoadConfig() (*Config, error) {
 		}
 		return cfg, nil
 	}
+	// 记事本另存为 UTF-8 会带 BOM，json 包不认，先剥掉再说
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("config.json 格式不对（%v）：请检查是否漏了引号或逗号，"+
+			"不确定就把 user_id/token 之外的内容按默认值填回", err)
 	}
 	if cfg.ServerAddr == "" {
 		cfg.ServerAddr = defaultServerAddr
