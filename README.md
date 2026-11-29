@@ -56,7 +56,8 @@ Go 程序（两个独立 Go module）组成：
 - **公共运维聊天室（单频道）**：Web 控制台内置聊天室面板，所有已登录账号可发言（历史落库、
   按需向上翻页），支持告警（普通用户及以上，可 @ 机器 ID）与公告（仅管理员，界面置顶）；
   斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`；
-  WebSocket 只做实时推送，发送 / 撤回走 REST，消息可由本人或管理员撤回。
+  WebSocket 只做实时推送，发送 / 撤回走 REST，消息可由本人或管理员撤回；
+  断线重连会按消息 ID 自动补齐；历史最多保留最新 5000 条、90 天，由后台定时清理。
 - **唯一身份识别**：机器首次上线由操控端分配一个 `botID`（如 `B0fe9f554`）并保存到被控端本地
   `config.json`，之后靠它识别身份，重连后仍是同一台机器。
 - **完整操作留痕**：每台机器有专属日志 `botlogs/<botID>.log`，保存完整终端录像（命令 + 回显）。
@@ -283,7 +284,8 @@ Go 程序（两个独立 Go module）组成：
   `POST /api/ctx/{ctxID}/request`、`POST /api/ctx/requests/{id}/answer`、
   `POST /api/ctx/grants/{id}/revoke`（观看申请 / 授权 / 收回）、
   `POST /api/me/watch-default`（默认观看设置）、`WS /api/term?bot=<ID>&ctx=<ctxID>`（终端桥接）；
-  运维聊天室：`GET /api/chat/messages?before=&limit=`（历史翻页）、`POST /api/chat/send`（发送）、
+  运维聊天室：`GET /api/chat/messages?before=&after=&limit=`（向上翻页 / 重连补齐）、
+  `GET /api/chat/notice`（最新公告）、`POST /api/chat/send`（发送）、
   `DELETE /api/chat/messages/{id}`（本人或管理员撤回）、`WS /api/chat/ws`（只推送新消息 / 撤回 / 在线成员）；
   管理员另有 `GET /api/bots/all`、`POST /api/bots/{id}/min-role|note`、
   `GET|POST|DELETE /api/users*` 等用户与机器管理接口，以及 `GET|POST /api/replay/settings`
@@ -433,8 +435,9 @@ user 进程的当前工作目录/
 - **PostgreSQL（仅操控端）**：账号、机器等级、会话、审计、操作上下文与聊天室消息都存库，
   启动前数据库必须可连。本机现成的 docker 容器 `ra-pg`（镜像 `postgres:16-alpine`，
   账号 `ra` / 口令 `ra`、库 `remoteassist`、端口 `5432`、数据卷 `ra_pgdata`）用 `docker start ra-pg`
-  启动即可，**未设置开机自启**，重启电脑后需手动拉起。库与表不用手工建：
-  建表语句在 `helper/internal/store/schema.sql`，程序启动时幂等执行。
+  启动即可，**未设置开机自启**，重启电脑后需手动拉起。容器自带 `remoteassist` 库，
+  表不用手工建：建表语句在 `helper/internal/store/schema.sql`，程序启动时幂等执行；
+  若自定义 `RA_PG_DSN` 指向别的库，需要先自行 `CREATE DATABASE`（表仍会自动建）。
 - **网络依赖**（首次编译会自动拉取）：
 
   | 端 | 依赖 | 版本 | 用途 |

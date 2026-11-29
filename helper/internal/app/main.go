@@ -97,6 +97,7 @@ func Run() {
 		return
 	}
 	startSessionJanitor(st, prog)
+	startChatJanitor(st, prog)
 
 	// bots 管理器（bots 列表 + 缓存区列表）
 	m := core.NewManager(LogDir, prog, botslog)
@@ -190,6 +191,28 @@ func startSessionJanitor(st *store.Store, prog *logx.ProgramLog) {
 			} else if n > 0 {
 				prog.Info("已清理 %d 条过期会话记录", n)
 			}
+		}
+	}()
+}
+
+// startChatJanitor 定期清理聊天室历史，避免表无限增长。
+// 只保留最新 chatKeep 条、且不超过 chatMaxAge，公告不做特殊保留（见 store.PruneChat）。
+func startChatJanitor(st *store.Store, prog *logx.ProgramLog) {
+	const (
+		interval  = 6 * time.Hour
+		keep      = 5000
+		maxAge    = 90 * 24 * time.Hour
+		firstWait = time.Minute
+	)
+	go func() {
+		time.Sleep(firstWait)
+		for {
+			if n, err := st.PruneChat(keep, maxAge); err != nil {
+				prog.Error("清理聊天室历史失败: %v", err)
+			} else if n > 0 {
+				prog.Info("已清理 %d 条聊天室历史消息", n)
+			}
+			time.Sleep(interval)
 		}
 	}()
 }

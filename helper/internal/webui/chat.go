@@ -162,6 +162,7 @@ func (h *chatHub) broadcastPresence() {
 func (s *Server) registerChat(mux *http.ServeMux) {
 	s.chat = newChatHub()
 	mux.Handle("GET /api/chat/messages", s.auth.RequireAuth(http.HandlerFunc(s.handleChatMessages)))
+	mux.Handle("GET /api/chat/notice", s.auth.RequireAuth(http.HandlerFunc(s.handleChatNotice)))
 	mux.Handle("POST /api/chat/send", s.auth.RequireAuth(http.HandlerFunc(s.handleChatSend)))
 	mux.Handle("DELETE /api/chat/messages/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleChatDelete)))
 	mux.Handle("/api/chat/ws", s.auth.RequireAuth(http.HandlerFunc(s.handleChatWS)))
@@ -169,11 +170,12 @@ func (s *Server) registerChat(mux *http.ServeMux) {
 
 // ---------- 历史与发送 ----------
 
-// handleChatMessages GET /api/chat/messages?before=<id>&limit=50
-// 返回按时间正序的一页消息；before 为上一页最早那条 ID（向上翻页）。
+// handleChatMessages GET /api/chat/messages?before=<id>&after=<id>&limit=50
+// 返回按时间正序的一页消息：before 用于向上翻页（上一页最早那条 ID），
+// after 用于断线重连后补齐期间漏掉的消息，两者互斥。
 func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	var before int64
+	var before, after int64
 	if v := q.Get("before"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
@@ -181,6 +183,18 @@ func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		before = n
+	}
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "after 必须是正整数")
+			return
+		}
+		after = n
+	}
+	if before > 0 && after > 0 {
+		writeError(w, http.StatusBadRequest, "before 与 after 不能同时使用")
+		return
 	}
 	limit := chatPageSize
 	if v := q.Get("limit"); v != "" {
@@ -194,12 +208,44 @@ func (s *Server) handleChatMessages(w http.ResponseWriter, r *http.Request) {
 	if limit > chatPageMax {
 		limit = chatPageMax
 	}
-	list, err := s.st.ListChat(before, limit)
+	var (
+		list []store.ChatMessage
+		err  error
+	)
+	if after > 0 {
+		list, err = s.st.ListChatAfter(after, limit)
+	} else {
+		list, err = s.st.ListChat(before, limit)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取消息失败: "+err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"messages": list})
+	resp := map[string]any{"messages": list}
+	// 首屏（既非翻页也非补齐）顺带返回最新公告，省掉一次独立请求
+	if before == 0 && after == 0 {
+		notice, nerr := s.st.LatestNotice()
+		switch {
+		case nerr == nil:
+			resp["notice"] = notice
+		case errors.Is(nerr, store.ErrNotFound):
+			resp["notice"] = nil
+		default:
+			s.prog.Error("读取最新公告失败: %v", nerr)
+		}
+	}
+	writeJSON(w, resp)
+}
+
+// handleChatNotice GET /api/chat/notice
+// 最新公告（没有则 notice 为 null）。前端撤回公告后据此回退到上一条。
+func (s *Server) handleChatNotice(w http.ResponseWriter, r *http.Request) {
+	notice, err := s.st.LatestNotice()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "读取公告失败: "+err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"notice": notice})
 }
 
 // chatSendIn 发消息请求体
@@ -233,7 +279,7 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(text, "/") {
 		replies, err := s.chatCommand(id, r, text)
 		if err != nil {
-			writeError(w, http.StatusForbidden, err.Error())
+			writeChatErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"messages": replies})
@@ -250,11 +296,36 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := s.postChat(id, r, kind, text, strings.TrimSpace(in.BotID))
 	if err != nil {
-		status := http.StatusBadRequest
-		writeError(w, status, err.Error())
+		writeChatErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"messages": []*store.ChatMessage{msg}})
+}
+
+// chatDenied 「有权限但权限不够」：映射 403，与内部错误（500）区分开。
+type chatDenied struct{ msg string }
+
+func (e chatDenied) Error() string { return e.msg }
+
+// chatInvalid 命令参数/用法错误：映射 400，提示用户改用法而不是报「服务器错误」。
+type chatInvalid struct{ msg string }
+
+func (e chatInvalid) Error() string { return e.msg }
+
+// writeChatErr 按错误类型映射状态码：403 权限不足、400 用法错误，其余 500。
+func writeChatErr(w http.ResponseWriter, err error) {
+	var (
+		denied  chatDenied
+		invalid chatInvalid
+	)
+	switch {
+	case errors.As(err, &denied):
+		writeError(w, http.StatusForbidden, denied.Error())
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusBadRequest, invalid.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
 }
 
 // postChat 校验权限后落库并广播一条消息
@@ -262,17 +333,17 @@ func (s *Server) postChat(id *auth.Identity, r *http.Request, kind, body, botID 
 	switch kind {
 	case store.ChatAlert:
 		if !id.CanOperate() {
-			return nil, errors.New("观察者不能发布告警")
+			return nil, chatDenied{"观察者不能发布告警"}
 		}
 	case store.ChatNotice:
 		if id.Role < store.RoleAdmin {
-			return nil, errors.New("只有管理员可以发布公告")
+			return nil, chatDenied{"只有管理员可以发布公告"}
 		}
 	}
 	if botID != "" {
 		// 告警指向的机器必须是自己能看到的，避免借告警泄露机器存在性
 		if id.Role < s.st.MinRoleOf(botID) {
-			return nil, errors.New("无权对该机器发布告警")
+			return nil, chatDenied{"无权对该机器发布告警"}
 		}
 	}
 	display := id.DisplayName
@@ -454,11 +525,11 @@ func (s *Server) chatCommand(id *auth.Identity, r *http.Request, line string) ([
 
 	case "alert":
 		if !id.CanOperate() {
-			return nil, errors.New("观察者不能发布告警")
+			return nil, chatDenied{"观察者不能发布告警"}
 		}
 		body, botID := parseAlertArgs(rest)
 		if body == "" {
-			return nil, errors.New("用法：/alert [@机器ID] 内容")
+			return nil, chatInvalid{"用法：/alert [@机器ID] 内容"}
 		}
 		msg, err := s.postChat(id, r, store.ChatAlert, body, botID)
 		if err != nil {
@@ -468,11 +539,11 @@ func (s *Server) chatCommand(id *auth.Identity, r *http.Request, line string) ([
 
 	case "notice":
 		if id.Role < store.RoleAdmin {
-			return nil, errors.New("只有管理员可以发布公告")
+			return nil, chatDenied{"只有管理员可以发布公告"}
 		}
 		body := strings.TrimSpace(rest)
 		if body == "" {
-			return nil, errors.New("用法：/notice 内容")
+			return nil, chatInvalid{"用法：/notice 内容"}
 		}
 		msg, err := s.postChat(id, r, store.ChatNotice, body, "")
 		if err != nil {

@@ -80,11 +80,23 @@ func Open(dsn string) (*Store, error) {
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxIdleTime(30 * time.Minute)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
+	// 连接重试：PG 容器刚拉起时可能还没就绪，短重试几次再报错，
+	// 比「一键启动脚本先起容器后起程序」时偶发失败要友好。
+	var pingErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		pingErr = db.PingContext(ctx)
+		cancel()
+		if pingErr == nil {
+			break
+		}
+		if attempt < 3 {
+			time.Sleep(time.Second)
+		}
+	}
+	if pingErr != nil {
 		db.Close()
-		return nil, fmt.Errorf("连接数据库失败: %w", err)
+		return nil, fmt.Errorf("连接数据库失败: %w", pingErr)
 	}
 	s := &Store{db: db, dsn: redactDSN(dsn)}
 	if err := s.migrate(); err != nil {

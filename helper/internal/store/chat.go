@@ -120,6 +120,61 @@ func (s *Store) ListChat(beforeID int64, limit int) ([]ChatMessage, error) {
 	return list, nil
 }
 
+// ListChatAfter 取比 afterID 更新的消息（时间正序），用于 WebSocket 断线重连后补齐。
+func (s *Store) ListChatAfter(afterID int64, limit int) ([]ChatMessage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT `+chatCols+` FROM chat_messages
+		WHERE id > $1 ORDER BY id ASC LIMIT $2`, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]ChatMessage, 0, limit)
+	for rows.Next() {
+		m, err := scanChat(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *m)
+	}
+	return list, rows.Err()
+}
+
+// PruneChat 清理聊天室历史：只保留最新 keep 条，并删除超过 maxAge 的旧消息。
+// 公告不做特殊保留——条数上限本身已能保住近期公告，否则「永久钉子」会越积越多。
+func (s *Store) PruneChat(keep int, maxAge time.Duration) (int64, error) {
+	if keep <= 0 {
+		keep = 5000
+	}
+	var total int64
+
+	// 1) 超出条数上限的旧消息（按 ID 保序，ID 即写入顺序）
+	res, err := s.db.Exec(`DELETE FROM chat_messages WHERE id <= COALESCE(
+		(SELECT MAX(id) - $1 FROM chat_messages), 0)`, keep)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := res.RowsAffected(); err == nil {
+		total += n
+	}
+
+	// 2) 超过保留期的消息
+	if maxAge > 0 {
+		res, err = s.db.Exec(`DELETE FROM chat_messages WHERE created_at < $1`,
+			toTS(time.Now().Add(-maxAge)))
+		if err != nil {
+			return total, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			total += n
+		}
+	}
+	return total, nil
+}
+
 // LatestNotice 最新一条公告（没有则返回 ErrNotFound）
 func (s *Store) LatestNotice() (*ChatMessage, error) {
 	return scanChat(s.db.QueryRow(`SELECT ` + chatCols + ` FROM chat_messages

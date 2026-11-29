@@ -4,13 +4,15 @@
    数据流：
      - 历史用 REST 分页（向上翻页拿更早的消息）；
      - 实时用 /api/chat/ws 只收推送（新消息 / 撤回 / 在线成员）；
-     - 发送走 REST，权限错误能拿到明确提示，而不是「消息凭空消失」。 */
+     - 发送走 REST，权限错误能拿到明确提示，而不是「消息凭空消失」；
+     - 断线重连后用 ?after= 补齐断线期间漏掉的消息。 */
 (function () {
   "use strict";
 
   var UI = window.UI;
   var PAGE = 50;
   var MAX_LEN = 2000;
+  var GROUP_GAP = 5 * 60 * 1000; // 同一个人 5 分钟内的连续发言合并显示
 
   var COMMANDS = [
     { cmd: "/who", desc: "在线成员" },
@@ -24,13 +26,28 @@
 
   function pad(n) { return n < 10 ? "0" + n : String(n); }
 
+  function sameDay(a, b) {
+    return a.getFullYear() === b.getFullYear() &&
+      a.getMonth() === b.getMonth() &&
+      a.getDate() === b.getDate();
+  }
+
   function timeText(iso) {
     var d = new Date(iso);
     if (isNaN(d.getTime())) return "";
     var now = new Date();
     var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
-    if (d.toDateString() === now.toDateString()) return hm;
+    if (sameDay(d, now)) return hm;
     return (d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
+  }
+
+  function dayText(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    var now = new Date();
+    if (sameDay(d, now)) return "今天";
+    if (sameDay(d, new Date(now.getTime() - 86400000))) return "昨天";
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   }
 
   function initial(name) {
@@ -46,12 +63,14 @@
     var seen = {};       // 已渲染的消息 ID，避免 REST 与 WS 重复
     var peers = [];
     var hasMore = true;
+    var loaded = false;  // 首屏历史是否已加载（决定重连时是否补齐）
     var sending = false;
     var disposed = false;
     var mode = "text";   // text | alert | notice
     var ws = null;
     var retry = 0;
     var retryTimer = null;
+    var tipTimer = null;
 
     /* ---------- 骨架 ---------- */
 
@@ -68,13 +87,16 @@
     var logEl = UI.el("div", "chat-log");
     var emptyEl = UI.el("div", "chat-empty", "还没有消息，先打个招呼吧。");
 
+    var jumpBtn = UI.el("button", "icon-btn chat-jump", "回到最新");
+    jumpBtn.hidden = true;
+
     var moreWrap = UI.el("div", "chat-more");
     var moreBtn = UI.el("button", "icon-btn", "加载更早的消息");
     moreWrap.append(moreBtn);
     moreWrap.hidden = true;
 
     var body = UI.el("div", "chat-body");
-    body.append(noticeEl, logEl);
+    body.append(noticeEl, logEl, jumpBtn);
 
     /* 输入区 */
     var modeBar = UI.el("div", "chat-compose-tools");
@@ -115,29 +137,76 @@
     var sendBtn = UI.el("button", "primary-btn chat-send", "发送");
     var row = UI.el("div", "chat-row");
     row.append(input, sendBtn);
+
+    var tipEl = UI.el("div", "chat-tip");
+    tipEl.hidden = true;
+
     var compose = UI.el("div", "chat-compose");
-    compose.append(modeBar, row);
+    compose.append(modeBar, row, tipEl);
 
     stage.append(head, body, compose);
 
+    /* ---------- 提示与滚动 ---------- */
+
+    function setStatus(text, cls) {
+      statusEl.textContent = text;
+      statusEl.className = "status" + (cls ? " " + cls : "");
+    }
+
+    // 错误提示独立于连接状态：连接断了和「这条消息没发出去」是两件事
+    function showTip(msg) {
+      tipEl.textContent = msg;
+      tipEl.hidden = false;
+      if (tipTimer) clearTimeout(tipTimer);
+      tipTimer = setTimeout(function () { tipEl.hidden = true; }, 6000);
+    }
+
+    function nearBottom() {
+      return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
+    }
+
+    function scrollBottom() {
+      logEl.scrollTop = logEl.scrollHeight;
+      refreshJump();
+    }
+
+    // 「回到最新」：离底部较远时才出现，避免和正常滚动抢注意力
+    function refreshJump() {
+      jumpBtn.hidden = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 240;
+    }
+
     /* ---------- 消息渲染 ---------- */
 
-    function makeItem(m) {
+    function daySeparator(prevAt, at) {
+      if (!at) return null;
+      if (prevAt && sameDay(new Date(prevAt), new Date(at))) return null;
+      var el = UI.el("div", "chat-day");
+      el.append(UI.el("span", null, dayText(at)));
+      return el;
+    }
+
+    function makeItem(m, prev) {
       var isSystem = m.kind === "system";
+      var compact = !isSystem && prev && prev.kind === "text" && m.kind === "text" &&
+        prev.user_id === m.user_id &&
+        (new Date(m.at) - new Date(prev.at)) < GROUP_GAP;
       var item = UI.el("div", "chat-item" +
         (isSystem ? " system" : "") +
+        (compact ? " compact" : "") +
         (m.kind === "alert" ? " alert" : "") +
         (m.kind === "notice" ? " notice" : "") +
         (m.user_id && m.user_id === me.userID ? " mine" : ""));
       if (!isSystem) {
-        item.append(UI.el("div", "chat-avatar", initial(m.display_name || m.username)));
+        // 连续发言时头像留空但占位，保持正文左对齐
+        item.append(UI.el("div", "chat-avatar" + (compact ? " compact" : ""),
+          compact ? "" : initial(m.display_name || m.username)));
       }
 
       var main = UI.el("div", "chat-main");
       var meta = UI.el("div", "chat-meta");
       if (isSystem) {
         meta.append(UI.el("span", "chat-name", "系统"));
-      } else {
+      } else if (!compact) {
         meta.append(UI.el("span", "chat-name", m.display_name || m.username));
         meta.append(UI.el("span", "chat-tag role-" + (m.role || 1), m.role_name || "成员"));
       }
@@ -161,26 +230,24 @@
       return item;
     }
 
-    function nearBottom() {
-      return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80;
-    }
-
-    function scrollBottom() {
-      logEl.scrollTop = logEl.scrollHeight;
-    }
-
     function appendMessage(m, opts) {
       if (m.id) {
         if (seen[m.id]) return;
         seen[m.id] = true;
       }
+      var prev = messages.length ? messages[messages.length - 1] : null;
+      var stick = nearBottom() || (m.user_id && m.user_id === me.userID) || m.kind === "alert";
       messages.push(m);
       if (emptyEl.parentNode) emptyEl.remove();
-      var stick = nearBottom() || (m.user_id && m.user_id === me.userID) || m.kind === "alert";
-      logEl.append(makeItem(m));
+
+      var sep = daySeparator(prev && prev.at, m.at);
+      if (sep) logEl.append(sep);
+      logEl.append(makeItem(m, prev));
+
       if (!opts || opts.scroll !== false) {
         if (stick) scrollBottom();
       }
+      refreshJump();
     }
 
     function renderAll(list) {
@@ -190,23 +257,28 @@
       messages = [];
       if (!list || list.length === 0) {
         logEl.append(emptyEl);
+        refreshJump();
         return;
       }
+      var frag = document.createDocumentFragment();
+      var prev = null;
       list.forEach(function (m) {
         if (m.id) {
           if (seen[m.id]) return;
           seen[m.id] = true;
         }
         messages.push(m);
+        var sep = daySeparator(prev && prev.at, m.at);
+        if (sep) frag.append(sep);
+        frag.append(makeItem(m, prev));
+        prev = m;
       });
-      var frag = document.createDocumentFragment();
-      messages.forEach(function (m) { frag.append(makeItem(m)); });
       logEl.append(frag);
       scrollBottom();
     }
 
     function setNotice(m) {
-      // 公告条会出现/消失、改变日志区高度；原先贴着底部的话要跟着补回底部，
+      // 公告条出现/消失会改变日志区高度；原先贴着底部的话要补回底部，
       // 否则最新一条消息会被输入框挡住半截。
       var stick = nearBottom();
       if (!m) {
@@ -219,6 +291,13 @@
       if (stick) scrollBottom();
     }
 
+    // 公告可能被撤回：重新问一次服务端，回退到上一条或直接隐藏
+    function refreshNotice() {
+      UI.api.chatNotice().then(function (res) {
+        if (!disposed) setNotice(res && res.notice);
+      }).catch(function () { /* 公告读不到不影响聊天 */ });
+    }
+
     async function remove(id, btn) {
       btn.disabled = true;
       try {
@@ -228,7 +307,7 @@
           handleEvent({ type: "deleted", id: id });
         }
       } catch (e) {
-        if (!disposed) setStatus("撤回失败: " + e.message, "bad");
+        if (!disposed) showTip("撤回失败：" + e.message);
         btn.disabled = false;
       }
     }
@@ -287,18 +366,13 @@
       noticeBtn.classList.toggle("active", mode === "notice");
       if (botSel) botSel.hidden = mode !== "alert";
       if (mode === "alert") {
-        input.placeholder = "描述告警现象，例如：/alert @" + "机器ID 磁盘使用率 98%";
+        input.placeholder = "描述告警现象，例如：磁盘使用率 98%，影响订单服务";
       } else if (mode === "notice") {
         input.placeholder = "公告内容会置顶展示给所有人";
       } else {
         input.placeholder = "说点什么…（输入 / 可以查看运维命令）";
       }
       input.focus();
-    }
-
-    function setStatus(text, cls) {
-      statusEl.textContent = text;
-      statusEl.className = "status" + (cls ? " " + cls : "");
     }
 
     async function send() {
@@ -314,7 +388,7 @@
         if (mode !== "text") setMode("text");
         input.focus();
       } catch (e) {
-        if (!disposed) setStatus("发送失败: " + e.message, "bad");
+        if (!disposed) showTip("发送失败：" + e.message);
       } finally {
         sending = false;
         sendBtn.disabled = false;
@@ -326,9 +400,12 @@
     async function loadLatest() {
       var res;
       try {
-        res = await UI.api.chatMessages(0, PAGE);
+        res = await UI.api.chatMessages({ limit: PAGE });
       } catch (e) {
-        if (!disposed) setStatus("读取消息失败: " + e.message, "bad");
+        if (!disposed) {
+          setStatus("读取消息失败", "bad");
+          showTip(e.message);
+        }
         return;
       }
       if (disposed) return;
@@ -336,23 +413,21 @@
       hasMore = list.length >= PAGE;
       moreWrap.hidden = !hasMore;
       renderAll(list);
-      // 最新公告：从已加载消息里找，避免额外请求
-      var notice = null;
-      for (var i = list.length - 1; i >= 0; i--) {
-        if (list[i].kind === "notice") { notice = list[i]; break; }
-      }
-      setNotice(notice);
+      loaded = true;
+      // 首屏的消息接口顺带返回最新公告，不再单独请求
+      setNotice(res && res.notice);
     }
 
     async function loadMore() {
       if (!hasMore || messages.length === 0) return;
+      var first = messages[0];
+      if (!first || !first.id) return;
       moreBtn.disabled = true;
-      var before = messages[0].id;
       var res;
       try {
-        res = await UI.api.chatMessages(before, PAGE);
+        res = await UI.api.chatMessages({ before: first.id, limit: PAGE });
       } catch (e) {
-        if (!disposed) setStatus("加载更早消息失败: " + e.message, "bad");
+        if (!disposed) showTip("加载更早消息失败：" + e.message);
         moreBtn.disabled = false;
         return;
       }
@@ -364,19 +439,49 @@
       if (list.length === 0) return;
 
       var prevHeight = logEl.scrollHeight;
+      var oldFirst = messages[0];
+      var oldHead = moreWrap.nextSibling;
       messages = list.concat(messages);
       var anchor = moreWrap.nextSibling;
       var frag = document.createDocumentFragment();
+      var prev = null;
       list.forEach(function (m) {
         if (m.id) {
           if (seen[m.id]) return;
           seen[m.id] = true;
         }
-        frag.append(makeItem(m));
+        var sep = daySeparator(prev && prev.at, m.at);
+        if (sep) frag.append(sep);
+        frag.append(makeItem(m, prev));
+        prev = m;
       });
       logEl.insertBefore(frag, anchor);
+      // 拼接处同一天时，旧页首的分隔线会和新插入内容重复，去掉旧的那条
+      if (prev && oldFirst && oldHead && oldHead.classList.contains("chat-day") &&
+          sameDay(new Date(prev.at), new Date(oldFirst.at))) {
+        oldHead.remove();
+      }
       // 保持视觉位置不跳：补上新增内容的高度
       logEl.scrollTop += logEl.scrollHeight - prevHeight;
+      refreshJump();
+    }
+
+    // 断线重连补齐：只拉「比最后一条更新」的消息，避免整页重渲染导致位置跳动
+    async function catchUp() {
+      if (!loaded) return;
+      var last = 0;
+      for (var i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].id) { last = messages[i].id; break; }
+      }
+      if (!last) return;
+      try {
+        var res = await UI.api.chatMessages({ after: last, limit: PAGE });
+        var list = (res && res.messages) || [];
+        list.forEach(function (m) { appendMessage(m); });
+        if (list.length >= PAGE) catchUp();
+      } catch (e) {
+        // 下一次重连或用户刷新会再补，这里不打扰
+      }
     }
 
     function handleEvent(ev) {
@@ -404,12 +509,8 @@
             var keepScroll = logEl.scrollTop;
             renderAll(messages);
             logEl.scrollTop = keepScroll;
-            if (messages.length === 0 && !emptyEl.parentNode) logEl.append(emptyEl);
-            var notice = null;
-            for (var i = messages.length - 1; i >= 0; i--) {
-              if (messages[i].kind === "notice") { notice = messages[i]; break; }
-            }
-            setNotice(notice);
+            refreshJump();
+            refreshNotice();
           }
           break;
         case "bye":
@@ -427,6 +528,7 @@
       ws.onopen = function () {
         retry = 0;
         if (!disposed) setStatus("实时已连接", "ok");
+        catchUp();
       };
       ws.onmessage = function (e) {
         if (disposed) return;
@@ -450,6 +552,7 @@
 
     moreBtn.addEventListener("click", loadMore);
     sendBtn.addEventListener("click", send);
+    jumpBtn.addEventListener("click", scrollBottom);
     textBtn.addEventListener("click", function () { setMode("text"); });
     alertBtn.addEventListener("click", function () { setMode("alert"); });
     noticeBtn.addEventListener("click", function () { setMode("notice"); });
@@ -459,6 +562,7 @@
         send();
       }
     });
+    logEl.addEventListener("scroll", refreshJump);
 
     /* ---------- 启动 ---------- */
 
@@ -470,6 +574,7 @@
     return function dispose() {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (tipTimer) clearTimeout(tipTimer);
       if (ws) {
         try { ws.close(); } catch (e) { /* 忽略 */ }
       }

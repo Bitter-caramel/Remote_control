@@ -70,12 +70,14 @@
     setReplaySettings: (cfg) => request("POST", "/api/replay/settings", cfg),
 
     /* 公共运维聊天室 */
-    chatMessages: (before, limit) => {
-      const q = [];
-      if (before) q.push("before=" + encodeURIComponent(before));
-      if (limit) q.push("limit=" + encodeURIComponent(limit));
-      return request("GET", "/api/chat/messages" + (q.length ? "?" + q.join("&") : ""));
+    chatMessages: (opts) => {
+      const p = opts || {};
+      const q = ["limit=" + (p.limit || 50)];
+      if (p.before) q.push("before=" + encodeURIComponent(p.before));
+      if (p.after) q.push("after=" + encodeURIComponent(p.after));
+      return request("GET", "/api/chat/messages?" + q.join("&"));
     },
+    chatNotice: () => request("GET", "/api/chat/notice"),
     chatSend: (kind, text, botID) =>
       request("POST", "/api/chat/send", { kind: kind || "text", text: text, bot_id: botID || "" }),
     chatDelete: (id) =>
