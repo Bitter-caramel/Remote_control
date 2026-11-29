@@ -172,7 +172,7 @@
 
   UI.registerPanel({
     id: "botadmin",
-    name: "机器",
+    name: "机器管理",
     icon: "server",
     order: 90,
     minRole: 3,

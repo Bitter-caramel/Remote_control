@@ -1154,6 +1154,8 @@ input[type="checkbox"] {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
+  gap: 10px;
   align-items: center;
   justify-content: center;
   color: var(--fg-dim);
@@ -1166,6 +1168,11 @@ input[type="checkbox"] {
 }
 .rd-overlay[hidden] {
   display: none;
+}
+
+/* 浮层上有「重连」这类按钮时才接管鼠标事件 */
+.rd-overlay.has-action {
+  pointer-events: auto;
 }
 
 /* 隐藏的键盘承接框：canvas 无法激活输入法，键盘事件挂在它上面 */

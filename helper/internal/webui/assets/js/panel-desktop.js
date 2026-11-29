@@ -1,4 +1,4 @@
-/* 远程桌面：为「左侧选中的那台机器」实时传递画面（JPEG 帧）+ 声音 + 键鼠操控。
+/* 远程桌面：为「机器」页选中的那台机器实时传递画面（JPEG 帧）+ 声音 + 键鼠操控。
    画面走 WebSocket 二进制帧（首字节 0x01），声音同样（0x02），
    控制消息走 JSON；键鼠注入用「操控权」独占，避免多人抢鼠标。
    机器由外壳（nav.js + shell.js）选择，本面板只管当前这台。 */
@@ -151,7 +151,7 @@
     var canvas = document.createElement("canvas");
     canvas.className = "rd-canvas";
     canvas.tabIndex = 0;
-    var overlay = UI.el("div", "rd-overlay", "选择左侧一台机器开始远程桌面");
+    var overlay = UI.el("div", "rd-overlay");
     view.append(canvas, overlay);
 
     /* 隐藏输入框：承接键盘与输入法（canvas 本身无法激活 IME）。
@@ -171,6 +171,20 @@
     function setStatus(text, kind) {
       statusEl.textContent = text;
       statusEl.className = "status" + (kind ? " " + kind : "");
+    }
+
+    /* 浮层文案统一从这里走：连接中/出错/断开可能带一个动作按钮，
+       直接改 textContent 会把上一次的按钮留在原地。 */
+    function showOverlay(text, action) {
+      overlay.hidden = false;
+      overlay.textContent = "";
+      overlay.classList.toggle("has-action", !!action);
+      overlay.append(UI.el("div", null, text));
+      if (action) {
+        var btn = UI.el("button", "primary-btn", action.label);
+        btn.addEventListener("click", function () { action.onClick(); });
+        overlay.append(btn);
+      }
     }
 
     function send(obj) {
@@ -423,8 +437,10 @@
 
         case "error":
           setStatus(msg.text || "远程桌面出错", "bad");
-          overlay.hidden = false;
-          overlay.textContent = msg.text || "远程桌面出错";
+          showOverlay(msg.text || "远程桌面出错", {
+            label: "重连",
+            onClick: function () { connect(currentBotID); },
+          });
           if (msg.text && msg.text.indexOf("声音") >= 0) {
             audioOn = false;
             audioBtn.textContent = "声音：关";
@@ -433,8 +449,7 @@
 
         case "bye":
           setStatus(msg.text || "连接已结束", "bad");
-          overlay.hidden = false;
-          overlay.textContent = msg.text || "连接已结束";
+          showOverlay(msg.text || "连接已结束");
           break;
       }
     }
@@ -448,7 +463,7 @@
       statEl.textContent = "";
       statEl.hidden = true;
       overlay.hidden = false;
-      overlay.textContent = "正在连接…";
+      showOverlay("正在连接…");
       setStatus("连接中…", null);
 
       var proto = location.protocol === "https:" ? "wss://" : "ws://";
@@ -484,7 +499,11 @@
         holderName = "";
         releaseLocalInput();
         overlay.hidden = false;
-        overlay.textContent = "连接已断开（点击左侧机器可重连）";
+        /* 断线后不必回机器页重新点一遍：同一个机器直接重连即可 */
+        showOverlay("与 " + currentBotID + " 的连接已断开。", {
+          label: "重连",
+          onClick: function () { connect(currentBotID); },
+        });
         setStatus("连接已断开", "bad");
         updateCtrlUI();
       };
@@ -609,8 +628,10 @@
     if (currentBotID) {
       connect(currentBotID);
     } else {
-      overlay.hidden = false;
-      overlay.textContent = "请先在左侧选择一台机器";
+      showOverlay("还没有选择机器。", {
+        label: "打开机器列表",
+        onClick: function () { location.hash = "#machines"; },
+      });
       setStatus("未选择机器", null);
     }
 

@@ -80,7 +80,7 @@
         kvGrid.append(kv("机器", botID));
         stateNum.textContent = "离线";
         statLabel.textContent = "等待机器重新连接";
-        stateHint.textContent = "它恢复后会重新出现在左侧机器列表里。";
+        stateHint.textContent = "它恢复后会重新出现在「机器」页面里。";
         setBadge("离线", "bad");
         return;
       }

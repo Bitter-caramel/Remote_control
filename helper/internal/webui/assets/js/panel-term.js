@@ -1,4 +1,4 @@
-/* 终端：为「左侧选中的那台机器」接入一条操作上下文，主区整块留给终端。
+/* 终端：为「机器」页选中的那台机器接入一条操作上下文，主区整块留给终端。
    每台机器上，每个用户各有一条独立的「操作上下文」——对应被控端一个独立 shell，
    默认私密、互不干扰。接入某条上下文后才开始收发；输入是独占的
    （同一时刻只有持有输入锁的人能打字）。他人的上下文要申请授权后才能观看或接续。
@@ -75,7 +75,7 @@
     var fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    term.write("\x1b[90m在左侧选择一台机器即可接入它的操作上下文。\x1b[0m\r\n");
+    term.write("\x1b[90m在「机器」页面挑一台机器，再回到终端即可接入它的操作上下文。\x1b[0m\r\n");
 
     function fitNow() {
       try {
@@ -403,7 +403,7 @@
     if (currentBotID) {
       loadContexts(currentBotID);
     } else {
-      term.write("\x1b[90m请先在左侧选择一台机器。\x1b[0m\r\n");
+      term.write("\x1b[90m请先在「机器」页面选择一台机器。\x1b[0m\r\n");
     }
 
     return function dispose() {
