@@ -58,6 +58,9 @@ Go 程序（两个独立 Go module）组成：
   斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`；
   WebSocket 只做实时推送，发送 / 撤回走 REST，消息可由本人或管理员撤回；
   断线重连会按消息 ID 自动补齐；历史最多保留最新 5000 条、90 天，由后台定时清理。
+- **聊天室发文件**：选择、粘贴或拖拽即可发送（单文件 ≤ 50MB），文件落在 helper 的 `files/`
+  目录、库里只存消息与元数据；图片（png/jpeg/gif/webp/bmp）可在浏览器直接预览并带一年期
+  浏览器缓存，其它类型强制下载后查看；撤回或历史清理时磁盘文件一并删除。
 - **唯一身份识别**：机器首次上线由操控端分配一个 `botID`（如 `B0fe9f554`）并保存到被控端本地
   `config.json`，之后靠它识别身份，重连后仍是同一台机器。
 - **完整操作留痕**：每台机器有专属日志 `botlogs/<botID>.log`，保存完整终端录像（命令 + 回显）。
@@ -284,8 +287,10 @@ Go 程序（两个独立 Go module）组成：
   `POST /api/ctx/{ctxID}/request`、`POST /api/ctx/requests/{id}/answer`、
   `POST /api/ctx/grants/{id}/revoke`（观看申请 / 授权 / 收回）、
   `POST /api/me/watch-default`（默认观看设置）、`WS /api/term?bot=<ID>&ctx=<ctxID>`（终端桥接）；
-  运维聊天室：`GET /api/chat/messages?before=&after=&limit=`（向上翻页 / 重连补齐）、
+  运维聊天室：`GET /api/chat/messages?before=&after=&limit=&q=`（向上翻页 / 重连补齐 / 关键字搜索）、
   `GET /api/chat/notice`（最新公告）、`POST /api/chat/send`（发送）、
+  `POST /api/chat/upload`（发送文件，multipart 字段名 `file`）、
+  `GET /api/chat/files/{fileID}`（取文件：图片内联可预览，其它强制下载）、
   `DELETE /api/chat/messages/{id}`（本人或管理员撤回）、`WS /api/chat/ws`（只推送新消息 / 撤回 / 在线成员）；
   管理员另有 `GET /api/bots/all`、`POST /api/bots/{id}/min-role|note`、
   `GET|POST|DELETE /api/users*` 等用户与机器管理接口，以及 `GET|POST /api/replay/settings`

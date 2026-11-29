@@ -25,6 +25,8 @@ coverage.*
 # 含 program.log / bots.log / botlogs/<botID>.log 等终端录像，属运行期本地数据
 *.log
 logs/
+# 聊天室上传的文件（文件名即 file_id），属运行期数据，可能很大且涉及隐私
+files/
 # 本地 CLI/Agent 接入点文件（含随机令牌），无论出现在哪都不入库
 **/agent_endpoint.json
 # 旧版 SQLite 数据库（v4 起改用 PostgreSQL，文件仅可能是历史残留）
