@@ -377,8 +377,8 @@
 
     /* ---------- 文件消息 ---------- */
 
-    function fileURL(id) {
-      return "/api/chat/files/" + encodeURIComponent(id);
+    function fileURL(id, thumb) {
+      return "/api/chat/files/" + encodeURIComponent(id) + (thumb ? "?thumb=1" : "");
     }
 
     function isImageMessage(m) {
@@ -401,10 +401,15 @@
         var wrap = UI.el("div", "chat-thumb-wrap");
         var img = document.createElement("img");
         img.className = "chat-thumb";
-        img.src = url;
+        /* 列表里只加载缩略图（服务端裁到 360px），点开再看原图：
+           手机照片动辄十几 MB，直接塞进列表会拖慢整个屏幕 */
+        img.src = fileURL(m.file_id, true);
         img.alt = name;
         img.loading = "lazy"; // 历史页里的图片不必一起下载
         img.title = "点击预览 " + name;
+        img.addEventListener("error", function () {
+          img.src = url; // 缩略图生成失败时退回原图
+        });
         wrap.append(img, UI.el("div", "chat-thumb-name", name));
         UI.clickable(wrap, function () { openViewer(m); });
         return wrap;

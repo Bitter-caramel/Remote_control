@@ -101,11 +101,33 @@ func (s *Store) ChatFileByID(fileID string) (*ChatMessage, error) {
 		WHERE file_id = $1 ORDER BY id DESC LIMIT 1`, fileID))
 }
 
+// ChatFileIDs 列出所有仍被消息引用的文件 ID（用于清理磁盘上的孤儿文件）。
+func (s *Store) ChatFileIDs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT file_id FROM chat_messages WHERE file_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ListChat 取历史消息，按时间正序返回（前端直接 append）。
 // beforeID > 0 表示「比这条更早的」，用于向上翻页；0 表示最新一页。
+// limit 超出上限时夹到 200（而不是偷偷换成 100）——调用方按 200 分页才不会漏消息。
 func (s *Store) ListChat(beforeID int64, limit int) ([]ChatMessage, error) {
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 {
 		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
 	}
 	query := `SELECT ` + chatCols + ` FROM chat_messages ORDER BY id DESC LIMIT $1`
 	args := []any{limit}

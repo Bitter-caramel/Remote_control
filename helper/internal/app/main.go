@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"remoteassist-helper/internal/auth"
@@ -239,13 +240,62 @@ func startChatJanitor(st *store.Store, prog *logx.ProgramLog, filesDir string) {
 				prog.Info("已清理 %d 条聊天室历史消息", n)
 			}
 			for _, fid := range files {
-				if err := os.Remove(filepath.Join(filesDir, fid)); err != nil && !os.IsNotExist(err) {
-					prog.Error("删除聊天室文件 %s 失败: %v", fid, err)
+				// 原图与缩略图缓存一起删
+				for _, name := range []string{fid, fid + webui.ChatThumbSuffix} {
+					if err := os.Remove(filepath.Join(filesDir, name)); err != nil && !os.IsNotExist(err) {
+						prog.Error("删除聊天室文件 %s 失败: %v", name, err)
+					}
 				}
 			}
+			sweepChatFiles(st, prog, filesDir)
 			time.Sleep(interval)
 		}
 	}()
+}
+
+// sweepChatFiles 清掉 files/ 里不再被任何消息引用的文件。
+// 清理任务先删库再删盘，中间崩溃或 os.Remove 失败都会留下孤儿文件；
+// 这里按「库里有记录」反查一次，把没主的老文件删掉。
+// 只动 1 小时前的文件：上传是先写盘、再插消息，刚传完的可能还没落库。
+func sweepChatFiles(st *store.Store, prog *logx.ProgramLog, filesDir string) {
+	ids, err := st.ChatFileIDs()
+	if err != nil {
+		prog.Error("读取聊天室文件清单失败: %v", err)
+		return
+	}
+	keep := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		keep[id] = struct{}{}
+	}
+	entries, err := os.ReadDir(filesDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			prog.Error("扫描聊天室文件目录失败: %v", err)
+		}
+		return
+	}
+	removed := 0
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasSuffix(name, ".part") {
+			continue // 目录与上传中的临时文件不碰
+		}
+		// 缩略图缓存按原图 ID 归属：原图还在就保留，原图没了就一起清
+		base := strings.TrimSuffix(name, webui.ChatThumbSuffix)
+		if _, ok := keep[base]; ok {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < time.Hour {
+			continue
+		}
+		if err := os.Remove(filepath.Join(filesDir, name)); err == nil {
+			removed++
+		}
+	}
+	if removed > 0 {
+		prog.Info("已清理 %d 个无主聊天室文件", removed)
+	}
 }
 
 // fatalWait 打印致命错误并等待回车再退出：

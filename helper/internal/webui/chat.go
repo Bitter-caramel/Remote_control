@@ -14,9 +14,15 @@ package webui
 // 在线成员是内存态（连接集合按账号聚合），helper 重启即清空，不进库。
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"image"
+	"image/color"
+	_ "image/gif"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -595,10 +601,138 @@ func chatFilePart(mr *multipart.Reader) (*multipart.Part, error) {
 	}
 }
 
-// handleChatFile GET /api/chat/files/{id}
+// ChatThumbSuffix 缩略图缓存文件后缀（原图同目录，文件名 = file_id + 后缀）
+const ChatThumbSuffix = ".thumb.jpg"
+
+const (
+	chatThumbMax    = 360         // 缩略图最长边像素
+	chatThumbSrcMax = 20 << 20    // 超过 20MB 的原图不缩，直接给原图
+	chatThumbPixels = 8000 * 8000 // 解码前先看尺寸，挡住解压炸弹
+)
+
+// chatThumbable 只有 jpeg / png / gif 能用标准库解码，其它图片回落到原图。
+func chatThumbable(mimeType string) bool {
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/gif":
+		return true
+	}
+	return false
+}
+
+// serveChatThumb 返回聊天列表用的小图：首次访问生成并缓存到磁盘，之后直接读缓存。
+// 手机照片动辄十几 MB，列表里直接加载原图会拖慢整屏；缩略图最长边 360px 足够。
+func (s *Server) serveChatThumb(w http.ResponseWriter, r *http.Request, m *store.ChatMessage) {
+	cachePath := filepath.Join(s.filesDir, m.FileID+ChatThumbSuffix)
+	if data, err := os.ReadFile(cachePath); err == nil {
+		writeChatThumb(w, r, m, data)
+		return
+	}
+
+	src, err := os.Open(filepath.Join(s.filesDir, m.FileID))
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "文件已被清理")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取文件失败: "+err.Error())
+		return
+	}
+	defer src.Close()
+
+	// 太大或尺寸离谱就别费劲解码了，让浏览器直接拿原图
+	info, err := src.Stat()
+	if err != nil || info.Size() > chatThumbSrcMax {
+		http.Redirect(w, r, "/api/chat/files/"+m.FileID, http.StatusTemporaryRedirect)
+		return
+	}
+	cfg, _, err := image.DecodeConfig(src)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > chatThumbPixels {
+		http.Redirect(w, r, "/api/chat/files/"+m.FileID, http.StatusTemporaryRedirect)
+		return
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		http.Redirect(w, r, "/api/chat/files/"+m.FileID, http.StatusTemporaryRedirect)
+		return
+	}
+	img, _, err := image.Decode(src)
+	if err != nil {
+		http.Redirect(w, r, "/api/chat/files/"+m.FileID, http.StatusTemporaryRedirect)
+		return
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, fitImage(img, chatThumbMax), &jpeg.Options{Quality: 82}); err != nil {
+		http.Redirect(w, r, "/api/chat/files/"+m.FileID, http.StatusTemporaryRedirect)
+		return
+	}
+	// 写缓存失败不影响本次返回（比如目录只读），下次再生成
+	_ = os.WriteFile(cachePath, buf.Bytes(), 0o644)
+	writeChatThumb(w, r, m, buf.Bytes())
+}
+
+// writeChatThumb 缩略图与文件 ID 一一对应，可以长期缓存
+func writeChatThumb(w http.ResponseWriter, r *http.Request, m *store.ChatMessage, data []byte) {
+	h := w.Header()
+	h.Set("Content-Type", "image/jpeg")
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("ETag", `"`+m.FileID+`-t"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// fitImage 用区域平均把图缩到最长边不超过 max。
+// 聊天缩略图只需要「看得清大概」，一像素取一小块的平均色就够，不引第三方图像库。
+func fitImage(src image.Image, maxSide int) image.Image {
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw <= 0 || sh <= 0 {
+		return src
+	}
+	scale := float64(maxSide) / float64(max(sw, sh))
+	if scale >= 1 {
+		return src
+	}
+	dw, dh := max(1, int(float64(sw)*scale)), max(1, int(float64(sh)*scale))
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	for y := 0; y < dh; y++ {
+		sy0 := b.Min.Y + y*sh/dh
+		sy1 := b.Min.Y + (y+1)*sh/dh
+		if sy1 <= sy0 {
+			sy1 = sy0 + 1
+		}
+		for x := 0; x < dw; x++ {
+			sx0 := b.Min.X + x*sw/dw
+			sx1 := b.Min.X + (x+1)*sw/dw
+			if sx1 <= sx0 {
+				sx1 = sx0 + 1
+			}
+			var r, g, bl, a, n uint64
+			for yy := sy0; yy < sy1; yy++ {
+				for xx := sx0; xx < sx1; xx++ {
+					cr, cg, cb, ca := src.At(xx, yy).RGBA()
+					r += uint64(cr)
+					g += uint64(cg)
+					bl += uint64(cb)
+					a += uint64(ca)
+					n++
+				}
+			}
+			if n == 0 {
+				n = 1
+			}
+			dst.SetRGBA(x, y, color.RGBA{
+				R: uint8(r / n >> 8), G: uint8(g / n >> 8),
+				B: uint8(bl / n >> 8), A: uint8(a / n >> 8),
+			})
+		}
+	}
+	return dst
+}
+
+// handleChatFile GET /api/chat/files/{id}[?thumb=1]
 //
 // 图片（png/jpeg/gif/webp/bmp）内联展示，并带一年期的私有缓存：
 // 文件 ID 不可变，刷新页面后浏览器直接命中缓存，不再回源。
+// 带 ?thumb=1 且能解码时返回最长边 360px 的缩略图（聊天列表用），打不开就 307 回原图。
 // 其它类型一律 application/octet-stream + attachment，只能下载后本地查看。
 func (s *Server) handleChatFile(w http.ResponseWriter, r *http.Request) {
 	fileID := r.PathValue("id")
@@ -613,6 +747,10 @@ func (s *Server) handleChatFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取文件信息失败: "+err.Error())
+		return
+	}
+	if r.URL.Query().Get("thumb") != "" && chatThumbable(m.FileMime) {
+		s.serveChatThumb(w, r, m)
 		return
 	}
 	f, err := os.Open(filepath.Join(s.filesDir, fileID))
@@ -770,11 +908,13 @@ func (s *Server) handleChatDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "撤回失败: "+err.Error())
 		return
 	}
-	// 文件消息：撤回时顺手删掉磁盘上的文件，不必等保留策略兜底
+	// 文件消息：撤回时顺手删掉磁盘上的文件（含缩略图缓存），不必等保留策略兜底
 	if m.FileID != "" {
-		if err := os.Remove(filepath.Join(s.filesDir, m.FileID)); err != nil &&
-			!errors.Is(err, os.ErrNotExist) {
-			s.prog.Error("删除聊天文件失败: %v", err)
+		for _, name := range []string{m.FileID, m.FileID + ChatThumbSuffix} {
+			if err := os.Remove(filepath.Join(s.filesDir, name)); err != nil &&
+				!errors.Is(err, os.ErrNotExist) {
+				s.prog.Error("删除聊天文件失败: %v", err)
+			}
 		}
 	}
 	s.chat.broadcast(chatEvent{Type: "deleted", ID: msgID})

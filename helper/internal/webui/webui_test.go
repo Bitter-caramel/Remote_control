@@ -12,6 +12,9 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -373,6 +376,112 @@ func TestChatFileUploadAndServe(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.files, img.FileID)); !os.IsNotExist(err) {
 		t.Fatalf("撤回后文件应已删除，实际 err=%v", err)
+	}
+}
+
+// TestChatSendRateLimit 连续发言会被限流，避免脚本把频道刷满
+func TestChatSendRateLimit(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "operator", testPassword, store.RoleOperator)
+	c := e.loginOK(t, "operator")
+
+	limited := false
+	for i := 0; i < 20; i++ {
+		code, body := do(t, c, "POST", e.base+"/api/chat/send", `{"kind":"text","text":"刷屏"}`)
+		switch code {
+		case http.StatusOK:
+		case http.StatusTooManyRequests:
+			limited = true
+		default:
+			t.Fatalf("发言返回意外状态 %d：%s", code, body)
+		}
+		if limited {
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("连续发言 20 条仍未触发限流")
+	}
+}
+
+// TestChatFilesQuota 文件目录达到上限后拒绝上传，且不在磁盘留下残骸；
+// 退回上限以内后又能正常上传。
+func TestChatFilesQuota(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "operator", testPassword, store.RoleOperator)
+	c := e.loginOK(t, "operator")
+	t.Setenv("RA_CHAT_FILES_MB", "1")
+
+	big := bytes.Repeat([]byte{7}, 1100*1024) // 1.07MB > 1MB 上限
+	code, body := e.uploadChatFile(t, c, "big.bin", big)
+	if code != http.StatusInsufficientStorage {
+		t.Fatalf("超配额上传期望 507，实际 %d：%s", code, body)
+	}
+	if entries, err := os.ReadDir(e.files); err != nil {
+		t.Fatalf("读取文件目录失败: %v", err)
+	} else if len(entries) != 0 {
+		t.Fatalf("超配额的文件不应留在磁盘，实际 %d 个", len(entries))
+	}
+
+	// 上限内的小文件仍然可以传
+	if code, body := e.uploadChatFile(t, c, "small.txt", []byte("ok")); code != http.StatusOK {
+		t.Fatalf("小文件上传期望 200，实际 %d：%s", code, body)
+	}
+}
+
+// TestChatFileThumb ?thumb=1 返回压到 360px 的 JPEG 缩略图并落盘缓存，
+// 撤回文件消息时缩略图缓存一起删除。
+func TestChatFileThumb(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "operator", testPassword, store.RoleOperator)
+	c := e.loginOK(t, "operator")
+
+	// 800x600 的真 PNG：0.45 倍正好得到 360x270
+	src := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			src.Set(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: 128, A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, src); err != nil {
+		t.Fatalf("生成测试图片失败: %v", err)
+	}
+	code, body := e.uploadChatFile(t, c, "photo.png", pngBuf.Bytes())
+	if code != http.StatusOK {
+		t.Fatalf("上传图片期望 200，实际 %d：%s", code, body)
+	}
+	msg := decodeChatFile(t, body)
+
+	resp, raw := getFile(t, c, e.base+"/api/chat/files/"+msg.FileID+"?thumb=1")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("缩略图期望 200/image/jpeg，实际 %d/%q",
+			resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || format != "jpeg" {
+		t.Fatalf("缩略图应可解码为 jpeg，实际 %q/%v", format, err)
+	}
+	if cfg.Width != 360 || cfg.Height != 270 {
+		t.Fatalf("缩略图尺寸应为 360x270，实际 %dx%d", cfg.Width, cfg.Height)
+	}
+
+	// 第二次读的是磁盘缓存，字节应完全一致
+	if _, again := getFile(t, c, e.base+"/api/chat/files/"+msg.FileID+"?thumb=1"); !bytes.Equal(again, raw) {
+		t.Fatal("两次缩略图内容不一致")
+	}
+	thumbPath := filepath.Join(e.files, msg.FileID+ChatThumbSuffix)
+	if _, err := os.Stat(thumbPath); err != nil {
+		t.Fatalf("缩略图缓存应已落盘: %v", err)
+	}
+
+	// 撤回文件消息：原图与缩略图都要删掉
+	if code, _ := do(t, c, "DELETE",
+		e.base+"/api/chat/messages/"+strconv.FormatInt(msg.ID, 10), ""); code != http.StatusOK {
+		t.Fatalf("撤回文件消息期望 200，实际 %d", code)
+	}
+	if _, err := os.Stat(thumbPath); !os.IsNotExist(err) {
+		t.Fatalf("撤回后缩略图缓存应已删除，实际 err=%v", err)
 	}
 }
 
