@@ -338,10 +338,11 @@
     async function remove(id, btn) {
       btn.disabled = true;
       try {
-        await UI.api.chatDelete(id);
-        // WS 在线时由广播统一删除；断线状态下本地直接删，避免界面残留
+        var res = await UI.api.chatDelete(id);
+        // WS 在线时由广播统一处理；断线状态下本地补删 + 补系统提示，避免界面残留
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           handleEvent({ type: "deleted", id: id });
+          if (res && res.message) appendMessage(res.message);
         }
       } catch (e) {
         if (!disposed) showTip("撤回失败：" + e.message);

@@ -410,7 +410,19 @@ func (s *Server) handleChatDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.chat.broadcast(chatEvent{Type: "deleted", ID: msgID})
-	writeJSON(w, map[string]any{"status": "ok"})
+
+	// 微信式留痕：撤回后补一条居中的系统消息，刷新历史也能看到
+	actor := id.DisplayName
+	if actor == "" {
+		actor = id.Username
+	}
+	sys, err := s.st.AppendChat(store.ChatMessage{
+		Kind: "system", Body: actor + " 撤回了一条消息",
+	})
+	if err == nil {
+		s.chat.broadcast(chatEvent{Type: "message", Message: sys})
+	}
+	writeJSON(w, map[string]any{"status": "ok", "message": sys})
 }
 
 // ---------- 斜杠命令 ----------
