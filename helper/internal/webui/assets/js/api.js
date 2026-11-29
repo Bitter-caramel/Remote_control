@@ -3,6 +3,25 @@
 (function () {
   "use strict";
 
+  /* 请求超时：断网或后端卡死时不能让界面一直转圈 */
+  var TIMEOUT_MS = 20000;
+
+  /* 断网横幅：任意一次请求出现网络错误就亮，任意一次请求成功就灭。
+     浏览器断网时只会抛英文的 Failed to fetch，直接显示等于没说。 */
+  var offline = false;
+  function setOffline(bad) {
+    if (offline === bad) return;
+    offline = bad;
+    var bar = document.getElementById("net-banner");
+    if (!bar) {
+      bar = el("div", "net-banner");
+      bar.id = "net-banner";
+      bar.textContent = "与服务器断开连接，正在自动重试…";
+      document.body.append(bar);
+    }
+    bar.hidden = !bad;
+  }
+
   async function request(method, url, body) {
     const opts = { method: method, cache: "no-store", headers: {} };
     if (body !== undefined) {
@@ -10,13 +29,29 @@
       opts.body = JSON.stringify(body);
     }
 
-    const resp = await fetch(url, opts);
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
+    let resp = null;
+    let text = "";
+    try {
+      opts.signal = ctrl.signal;
+      resp = await fetch(url, opts);
+      text = await resp.text();
+    } catch (e) {
+      setOffline(true);
+      throw new Error(e && e.name === "AbortError"
+        ? "请求超时，服务器没有响应"
+        : "无法连接服务器，请检查网络");
+    } finally {
+      clearTimeout(timer);
+    }
+    setOffline(false);
+
     if (resp.status === 401) {
       window.UI.session.expired();
       throw new Error("登录状态已失效");
     }
 
-    const text = await resp.text();
     let data = null;
     if (text) {
       try {
