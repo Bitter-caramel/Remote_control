@@ -225,7 +225,8 @@
       var delBtn = UI.el("button", "icon-btn danger", "删除账号");
       delBtn.addEventListener("click", function () {
         if (!window.confirm("删除账号 " + u.username + "？该操作不可恢复。")) return;
-        current = null;
+        /* 先不动 current：请求失败时右侧表单还在，用户不用重新找这个账号；
+           删除成功后 load() 找不到它，自然会回到空状态。 */
         act(delBtn, function () { return UI.api.deleteUser(u.id); }, "已删除 " + u.username);
       });
 

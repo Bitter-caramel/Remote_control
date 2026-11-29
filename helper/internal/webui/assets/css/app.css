@@ -825,6 +825,24 @@ input[type="checkbox"] {
   flex: 1;
 }
 
+/* 文件投放的拖拽区：虚线框提示「这里可以放文件」，拖入时整块高亮 */
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-m);
+  transition: border-color var(--t), background var(--t);
+}
+.drop-zone.dragging {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+}
+.drop-zone .tip {
+  margin-top: 0;
+}
+
 .field {
   display: flex;
   align-items: center;
