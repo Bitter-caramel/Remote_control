@@ -37,6 +37,7 @@ import (
 const (
 	ListenAddr = ":8080"      // 对外监听端口（Web 控制台与用户端接入共用）
 	LogDir     = "logs"       // 日志目录（program.log / bots.log / botlogs/<botID>.log）
+	FilesDir   = "files"      // 聊天室文件目录（文件名即 file_id，仅登录用户可读）
 	KeyFile    = "helper.key" // 令牌签名密钥文件名（权限 0600）
 )
 
@@ -136,7 +137,7 @@ func Run() {
 	// 一个端口两套服务：/ws 给被控端接入，其余路径是 Web 控制台（需登录）
 	mux := http.NewServeMux()
 	mux.Handle("/ws", uplink.Handler(m, prog, st))
-	webui.Register(mux, m, prog, st, authenticator)
+	webui.Register(mux, m, prog, st, authenticator, FilesDir)
 	go uplink.Serve(ln, webui.SecurityHeaders(mux), prog)
 
 	fmt.Printf("[%s] Web 控制台已就绪: http://<本机IP>%s/  （同网段设备用浏览器访问，需登录）\n",
@@ -196,7 +197,8 @@ func startSessionJanitor(st *store.Store, prog *logx.ProgramLog) {
 }
 
 // startChatJanitor 定期清理聊天室历史，避免表无限增长。
-// 只保留最新 chatKeep 条、且不超过 chatMaxAge，公告不做特殊保留（见 store.PruneChat）。
+// 只保留最新 chatKeep 条、且不超过 chatMaxAge，公告不做特殊保留（见 store.PruneChat）；
+// 被清理的文件消息还要把磁盘上的文件一起删掉，否则 files 目录只增不减。
 func startChatJanitor(st *store.Store, prog *logx.ProgramLog) {
 	const (
 		interval  = 6 * time.Hour
@@ -207,10 +209,16 @@ func startChatJanitor(st *store.Store, prog *logx.ProgramLog) {
 	go func() {
 		time.Sleep(firstWait)
 		for {
-			if n, err := st.PruneChat(keep, maxAge); err != nil {
+			n, files, err := st.PruneChat(keep, maxAge)
+			if err != nil {
 				prog.Error("清理聊天室历史失败: %v", err)
 			} else if n > 0 {
 				prog.Info("已清理 %d 条聊天室历史消息", n)
+			}
+			for _, fid := range files {
+				if err := os.Remove(filepath.Join(FilesDir, fid)); err != nil && !os.IsNotExist(err) {
+					prog.Error("删除聊天室文件 %s 失败: %v", fid, err)
+				}
 			}
 			time.Sleep(interval)
 		}

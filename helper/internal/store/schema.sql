@@ -1,4 +1,4 @@
--- RemoteAssist 协助者端数据库结构（PostgreSQL，schema_version = 4）
+-- RemoteAssist 协助者端数据库结构（PostgreSQL，schema_version = 5）
 -- 由 store.Open 通过 go:embed 内嵌执行；所有建表语句均为幂等（IF NOT EXISTS），
 -- 因此重复启动不会破坏已有数据，后续加表加列也无需版本分支。
 -- 时间统一存 BIGINT（Unix 秒，0 表示「无」），布尔语义的列用 SMALLINT（0/1）：
@@ -157,10 +157,13 @@ CREATE INDEX IF NOT EXISTS idx_ctx_segments_ctx ON context_segments(context_id, 
 -- 运维聊天室（公共频道）
 -- ---------------------------------------------------------------------------
 
--- kind：text 普通发言 / alert 告警 / notice 公告（管理员发布，界面置顶展示）。
+-- kind：text 普通发言 / alert 告警 / notice 公告（管理员发布，界面置顶展示）
+--       / file 文件（图片可预览，其它只能下载）。
 -- 发送者信息冗余存一份（username/display_name/role）：账号改名或删除后，
 -- 历史消息仍然保持当时的署名，不会变成「未知用户」。
 -- bot_id：告警指向的机器（可为空），前端据此渲染机器标签。
+-- file_*：文件消息的元数据；文件字节存在 helper 的 files 目录里（按 file_id 命名），
+-- 数据库只记 id/名字/大小/类型。body 仍保存文件名，沿用现有的关键字搜索。
 CREATE TABLE IF NOT EXISTS chat_messages (
     id           BIGSERIAL PRIMARY KEY,
     kind         TEXT    NOT NULL DEFAULT 'text',
@@ -170,8 +173,19 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     role         INTEGER NOT NULL DEFAULT 1,
     body         TEXT    NOT NULL DEFAULT '',
     bot_id       TEXT    NOT NULL DEFAULT '',
+    file_id      TEXT    NOT NULL DEFAULT '',
+    file_name    TEXT    NOT NULL DEFAULT '',
+    file_size    BIGINT  NOT NULL DEFAULT 0,
+    file_mime    TEXT    NOT NULL DEFAULT '',
     created_at   BIGINT  NOT NULL
 );
 
+-- 老库补列（v5 新增文件消息）：建表语句对已存在的表不生效，只能逐列补齐。
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS file_id   TEXT   NOT NULL DEFAULT '';
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS file_name TEXT   NOT NULL DEFAULT '';
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS file_size BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS file_mime TEXT   NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_chat_id      ON chat_messages(id DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_notice  ON chat_messages(kind, id DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_file    ON chat_messages(file_id) WHERE file_id <> '';

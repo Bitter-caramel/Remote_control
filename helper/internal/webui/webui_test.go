@@ -9,13 +9,16 @@ package webui
 // 共用同一个测试库，必须 -p 1 串行跑。
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,8 +33,9 @@ import (
 const testPassword = "test-pass-123"
 
 type testEnv struct {
-	base string
-	st   *store.Store
+	base  string
+	st    *store.Store
+	files string // 聊天室文件目录
 }
 
 // newTestEnv 起一套真实的 webui 路由（httptest），并清空测试库
@@ -71,10 +75,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	a := auth.New(st, []byte("test-signing-key-0123456789abcdef"), time.Hour)
 
 	mux := http.NewServeMux()
-	Register(mux, m, prog, st, a)
+	files := t.TempDir()
+	Register(mux, m, prog, st, a, files)
 	ts := httptest.NewServer(SecurityHeaders(mux))
 	t.Cleanup(ts.Close)
-	return &testEnv{base: ts.URL, st: st}
+	return &testEnv{base: ts.URL, st: st, files: files}
 }
 
 // createUser 直接建账号（绕过 HTTP），迭代次数调小让测试跑得快
@@ -221,6 +226,153 @@ func TestChatDeletePermission(t *testing.T) {
 	if code, _ := do(t, admin, "DELETE",
 		e.base+"/api/chat/messages/"+strconv.FormatInt(msgID, 10), ""); code != http.StatusOK {
 		t.Fatalf("撤回自己的消息期望 200，实际 %d", code)
+	}
+}
+
+// uploadChatFile 以 multipart/form-data 上传一个文件，返回状态码与响应体
+func (e *testEnv) uploadChatFile(t *testing.T, c *http.Client, name string, data []byte) (int, []byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", name)
+	if err != nil {
+		t.Fatalf("构造 multipart 失败: %v", err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		t.Fatalf("写入 multipart 失败: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("结束 multipart 失败: %v", err)
+	}
+	req, err := http.NewRequest("POST", e.base+"/api/chat/upload", &buf)
+	if err != nil {
+		t.Fatalf("构造上传请求失败: %v", err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("上传失败: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取上传响应失败: %v", err)
+	}
+	return resp.StatusCode, body
+}
+
+// chatFileMsg 上传响应里关心的字段
+type chatFileMsg struct {
+	ID       int64  `json:"id"`
+	Kind     string `json:"kind"`
+	FileID   string `json:"file_id"`
+	FileName string `json:"file_name"`
+	FileSize int64  `json:"file_size"`
+	FileMime string `json:"file_mime"`
+}
+
+// decodeChatFile 从上传响应里取出第一条消息
+func decodeChatFile(t *testing.T, body []byte) chatFileMsg {
+	t.Helper()
+	var out struct {
+		Messages []chatFileMsg `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || len(out.Messages) == 0 {
+		t.Fatalf("上传响应无法解析: %s", body)
+	}
+	return out.Messages[0]
+}
+
+// getFile 取文件并读完响应体（响应头在返回后仍可读）
+func getFile(t *testing.T, c *http.Client, url string) (*http.Response, []byte) {
+	t.Helper()
+	resp, err := c.Get(url)
+	if err != nil {
+		t.Fatalf("请求 %s 失败: %v", url, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取响应失败: %v", err)
+	}
+	return resp, body
+}
+
+// TestChatFileUploadAndServe 聊天室文件：上传后落盘、图片内联且可缓存、其它强制下载、
+// 未登录不可读、撤回时删除磁盘文件。
+func TestChatFileUploadAndServe(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "operator", testPassword, store.RoleOperator)
+	c := e.loginOK(t, "operator")
+
+	// 图片：能内联预览，且带长期缓存
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR fake png bytes")
+	code, body := e.uploadChatFile(t, c, "截图.png", png)
+	if code != http.StatusOK {
+		t.Fatalf("上传图片期望 200，实际 %d：%s", code, body)
+	}
+	img := decodeChatFile(t, body)
+	if img.Kind != store.ChatFile || img.FileName != "截图.png" || img.FileSize != int64(len(png)) {
+		t.Fatalf("文件消息不符合预期: %+v", img)
+	}
+	if img.FileMime != "image/png" {
+		t.Fatalf("图片类型应为 image/png，实际 %q", img.FileMime)
+	}
+	if len(img.FileID) != 32 {
+		t.Fatalf("文件 ID 长度应为 32，实际 %q", img.FileID)
+	}
+
+	resp, raw := getFile(t, c, e.base+"/api/chat/files/"+img.FileID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读取图片期望 200，实际 %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "image/png" {
+		t.Fatalf("图片 Content-Type 应为 image/png，实际 %q", got)
+	}
+	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age=31536000") {
+		t.Fatalf("图片应带长期缓存，实际 Cache-Control=%q", cc)
+	}
+	if !bytes.Equal(raw, png) {
+		t.Fatalf("图片内容不一致: %q", raw)
+	}
+
+	// 普通文件：只能下载
+	txt := []byte("hello 运维\n")
+	code, body = e.uploadChatFile(t, c, "说明.txt", txt)
+	if code != http.StatusOK {
+		t.Fatalf("上传文本期望 200，实际 %d：%s", code, body)
+	}
+	doc := decodeChatFile(t, body)
+	resp, raw = getFile(t, c, e.base+"/api/chat/files/"+doc.FileID)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("读取文本期望 200，实际 %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "application/octet-stream" {
+		t.Fatalf("非图片应为 application/octet-stream，实际 %q", got)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment") {
+		t.Fatalf("非图片应强制下载，实际 Content-Disposition=%q", cd)
+	}
+	if !bytes.Equal(raw, txt) {
+		t.Fatalf("文本内容不一致: %q", raw)
+	}
+
+	// 未登录不可读文件；非法 ID 直接 404
+	anon := e.client(t)
+	if code, _ := do(t, anon, "GET", e.base+"/api/chat/files/"+img.FileID, ""); code != http.StatusUnauthorized {
+		t.Fatalf("未登录读文件期望 401，实际 %d", code)
+	}
+	if code, _ := do(t, c, "GET", e.base+"/api/chat/files/not-a-file", ""); code != http.StatusNotFound {
+		t.Fatalf("非法文件 ID 期望 404，实际 %d", code)
+	}
+
+	// 撤回文件消息时磁盘文件一并删除
+	if code, _ := do(t, c, "DELETE",
+		e.base+"/api/chat/messages/"+strconv.FormatInt(img.ID, 10), ""); code != http.StatusOK {
+		t.Fatalf("撤回文件消息期望 200，实际 %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(e.files, img.FileID)); !os.IsNotExist(err) {
+		t.Fatalf("撤回后文件应已删除，实际 err=%v", err)
 	}
 }
 

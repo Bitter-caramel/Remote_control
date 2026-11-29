@@ -14,6 +14,7 @@
   var PAGE = 50;
   var SEARCH_LIMIT = 200; // 搜索最多返回最近 200 条匹配
   var MAX_LEN = 2000;
+  var MAX_FILE = 50 * 1024 * 1024; // 与服务端 chatFileMax 保持一致
   var GROUP_GAP = 5 * 60 * 1000; // 同一个人 5 分钟内的连续发言合并显示
 
   var COMMANDS = [
@@ -110,6 +111,20 @@
 
     var body = UI.el("div", "chat-body");
 
+    /* 图片预览浮层：点缩略图看大图，可另存。
+       原图与缩略图是同一个 URL，服务端标了 immutable 缓存，重复打开不再下载。 */
+    var viewer = UI.el("div", "chat-viewer");
+    viewer.hidden = true;
+    var viewerBar = UI.el("div", "chat-viewer-bar");
+    var viewerName = UI.el("span", "chat-viewer-name", "");
+    var viewerSave = UI.el("a", "mini-btn", "下载原图");
+    var viewerClose = UI.el("button", "icon-btn chat-viewer-close", "关闭");
+    viewerBar.append(viewerName, UI.el("span", "grow"), viewerSave, viewerClose);
+    var viewerImg = document.createElement("img");
+    viewerImg.className = "chat-viewer-img";
+    viewer.append(viewerBar, viewerImg);
+    document.body.append(viewer);
+
     /* 搜索：默认收起，从右上角「⋯」里打开；回车在历史里找，
        结果直接替换消息区；搜索期间实时消息只在内存里累积，退出后一次性补齐。 */
     var searchBar = UI.el("div", "chat-searchbar");
@@ -126,6 +141,12 @@
 
     /* 输入区（微信式）：正文 + 发送在下面，类型与目标机器收在工具条里 */
     var tools = UI.el("div", "chat-compose-tools");
+    var fileBtn = UI.el("button", "mini-btn chat-file-btn", "文件");
+    fileBtn.title = "发送文件：图片可直接预览，其它文件下载后查看";
+    var fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.hidden = true;
+    var uploadInfo = UI.el("span", "chat-upload", "");
     var modeSel = UI.el("select", "input chat-mode-sel");
     modeSel.title = "消息类型";
     var botSel = null;
@@ -157,9 +178,9 @@
     if (me.role >= 3) {
       addMode("notice", "公告");
     }
-    tools.append(modeSel);
+    tools.append(fileBtn, fileInput, modeSel);
     if (botSel) tools.append(botSel);
-    tools.append(UI.el("span", "grow"), hint);
+    tools.append(UI.el("span", "grow"), uploadInfo, hint);
 
     var input = document.createElement("textarea");
     input.className = "input chat-input";
@@ -381,6 +402,86 @@
       return el;
     }
 
+    /* ---------- 文件消息 ---------- */
+
+    function fileURL(id) {
+      return "/api/chat/files/" + encodeURIComponent(id);
+    }
+
+    function formatSize(n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + " B";
+      var units = ["KB", "MB", "GB", "TB"];
+      var v = n, i = -1;
+      while (v >= 1024 && i < units.length - 1) {
+        v /= 1024;
+        i++;
+      }
+      return v.toFixed(1) + " " + units[i];
+    }
+
+    function isImageMessage(m) {
+      return (m.file_mime || "").indexOf("image/") === 0;
+    }
+
+    function extText(name) {
+      var hit = /\.([A-Za-z0-9]{1,5})$/.exec(name || "");
+      return hit ? hit[1].toUpperCase() : "FILE";
+    }
+
+    /* 文件气泡：图片显示缩略图（点开预览大图），其它显示文件名卡片（点击下载）。
+       只对图片内联预览——服务端也只对位图返回 inline，其它一律 attachment。 */
+    function fileBody(m) {
+      var name = m.file_name || m.body || "文件";
+      if (!m.file_id) return UI.el("div", "chat-file-gone", "文件已失效");
+      var url = fileURL(m.file_id);
+
+      if (isImageMessage(m)) {
+        var wrap = UI.el("div", "chat-thumb-wrap");
+        var img = document.createElement("img");
+        img.className = "chat-thumb";
+        img.src = url;
+        img.alt = name;
+        img.loading = "lazy"; // 历史页里的图片不必一起下载
+        img.title = "点击预览 " + name;
+        wrap.append(img, UI.el("div", "chat-thumb-name", name));
+        UI.clickable(wrap, function () { openViewer(m); });
+        return wrap;
+      }
+
+      var a = document.createElement("a");
+      a.className = "chat-file-card";
+      a.href = url;
+      a.download = name; // 同源且服务端也是 attachment，双保险
+      a.title = "下载 " + name;
+      a.append(UI.el("span", "chat-file-ext", extText(name)));
+      var info = UI.el("span", "chat-file-info");
+      info.append(UI.el("span", "chat-file-name", name),
+        UI.el("span", "chat-file-size", formatSize(m.file_size)));
+      a.append(info, UI.el("span", "chat-file-dl", "下载"));
+      return a;
+    }
+
+    function openViewer(m) {
+      viewerName.textContent = (m.file_name || "图片") + " · " + formatSize(m.file_size);
+      viewerSave.href = fileURL(m.file_id);
+      viewerSave.download = m.file_name || "图片";
+      viewerImg.src = fileURL(m.file_id);
+      viewerImg.alt = m.file_name || "图片";
+      viewer.hidden = false;
+    }
+
+    function closeViewer() {
+      if (viewer.hidden) return;
+      viewer.hidden = true;
+      viewerImg.removeAttribute("src"); // 释放大图解码内存；浏览器缓存不受影响
+    }
+
+    viewer.addEventListener("click", function (e) {
+      if (e.target === viewer) closeViewer(); // 点空白处关闭
+    });
+    viewerClose.addEventListener("click", closeViewer);
+
     function makeItem(m, prev) {
       if (m.kind === "system") {
         var sys = UI.el("div", "chat-item system");
@@ -416,10 +517,15 @@
       if (atMe) head.append(UI.el("span", "chat-tag at", "@你"));
       if (head.children.length > 0) main.append(head);
 
-      var bubble = UI.el("div", "chat-bubble" + (atMe ? " at-me" : ""));
-      var textEl = UI.el("div", "chat-text");
-      textEl.append(bodyNode(m.body));
-      bubble.append(textEl);
+      var bubble = UI.el("div", "chat-bubble" + (atMe ? " at-me" : "") +
+        (m.kind === "file" ? " file" : ""));
+      if (m.kind === "file") {
+        bubble.append(fileBody(m));
+      } else {
+        var textEl = UI.el("div", "chat-text");
+        textEl.append(bodyNode(m.body));
+        bubble.append(textEl);
+      }
       bubble.title = timeText(m.at);
       main.append(bubble);
 
@@ -688,6 +794,46 @@
       }
     }
 
+    /* ---------- 发送文件 ---------- */
+
+    var uploading = false;
+
+    /* 上传走 XHR（能显示进度），成功后服务端会广播同一条消息：
+       在线时由 WS 收到，离线时用响应里的消息补进来，appendMessage 按 ID 去重。 */
+    async function uploadFile(file) {
+      if (uploading || !file) return;
+      if (file.size > MAX_FILE) {
+        showTip("文件过大（最大 50MB）");
+        return;
+      }
+      uploading = true;
+      fileBtn.disabled = true;
+      uploadInfo.textContent = "正在上传 " + file.name + "…";
+      try {
+        var res = await UI.api.chatUpload(file, function (loaded, total) {
+          if (disposed || !total) return;
+          uploadInfo.textContent = "正在上传 " + file.name + " " +
+            Math.floor(loaded * 100 / total) + "%";
+        });
+        ((res && res.messages) || []).forEach(function (m) { appendMessage(m); });
+      } catch (e) {
+        if (!disposed) {
+          showTip("上传失败：" + e.message, function () { uploadFile(file); });
+        }
+      } finally {
+        uploading = false;
+        fileBtn.disabled = false;
+        uploadInfo.textContent = "";
+      }
+    }
+
+    fileBtn.addEventListener("click", function () { fileInput.click(); });
+    fileInput.addEventListener("change", function () {
+      var f = fileInput.files && fileInput.files[0];
+      fileInput.value = ""; // 允许连续选同一个文件
+      if (f) uploadFile(f);
+    });
+
     /* ---------- 历史与实时通道 ---------- */
 
     async function loadLatest() {
@@ -898,7 +1044,9 @@
       closeMenu();
     }
     function onDocKey(e) {
-      if (e.key === "Escape") closeMenu();
+      if (e.key !== "Escape") return;
+      closeViewer();
+      closeMenu();
     }
     document.addEventListener("click", onDocClick);
     document.addEventListener("keydown", onDocKey);
@@ -963,6 +1111,8 @@
       document.removeEventListener("click", onDocClick);
       document.removeEventListener("keydown", onDocKey);
       closeMenu();
+      closeViewer();
+      viewer.remove();
     };
   }
 

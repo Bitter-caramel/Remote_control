@@ -31,7 +31,8 @@ const (
 // v3：段历史改由 context_segments 承载（新增原始输出，支持命令历史回放），
 // 并新增回放保留策略表 replay_settings。
 // v4：迁移到 PostgreSQL，并新增运维聊天室 chat_messages。
-const schemaVersion = 4
+// v5：聊天室支持文件消息（chat_messages 新增 file_* 列）。
+const schemaVersion = 5
 
 // DefaultDSN 默认连接串：本机 PG（由 docker 容器 ra-pg 提供）。
 // 生产/换库时用环境变量 RA_PG_DSN 覆盖。

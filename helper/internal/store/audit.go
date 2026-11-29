@@ -29,6 +29,7 @@ const (
 	ActionRDControl    = "rd_control"    // 取得远程桌面操控权
 	ActionChatAlert    = "chat_alert"    // 在聊天室发布告警
 	ActionChatNotice   = "chat_notice"   // 在聊天室发布公告
+	ActionChatFile     = "chat_file"     // 在聊天室上传文件
 )
 
 // AuditEntry 一条审计记录

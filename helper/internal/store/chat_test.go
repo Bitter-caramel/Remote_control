@@ -86,12 +86,15 @@ func TestChatFlow(t *testing.T) {
 	}
 
 	// 保留策略：只留最新 2 条（此时共 5 条普通消息）
-	n, err := s.PruneChat(2, 0)
+	n, files, err := s.PruneChat(2, 0)
 	if err != nil {
 		t.Fatalf("清理历史失败: %v", err)
 	}
 	if n != 3 {
 		t.Fatalf("应清理 3 条，实际 %d", n)
+	}
+	if len(files) != 0 {
+		t.Fatalf("普通消息不应产生待清理文件，实际 %v", files)
 	}
 	rest, err := s.ListChat(0, 10)
 	if err != nil {
@@ -107,5 +110,51 @@ func TestChatFlow(t *testing.T) {
 	}
 	if _, err := s.ChatByID(ids[4]); err != ErrNotFound {
 		t.Fatalf("删除后应返回 ErrNotFound，实际 %v", err)
+	}
+}
+
+// 文件消息：元数据能原样存取，清理历史时把文件 ID 交回调用方。
+func TestChatFileMessage(t *testing.T) {
+	s := openTestStore(t)
+
+	const fid = "0123456789abcdef0123456789abcdef"
+	m, err := s.AppendChat(ChatMessage{
+		Kind: ChatFile, UserID: 3, Username: "bob", DisplayName: "鲍勃",
+		Role: RoleAdmin, Body: "季度报表.xlsx", FileID: fid,
+		FileName: "季度报表.xlsx", FileSize: 2048,
+		FileMime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	})
+	if err != nil {
+		t.Fatalf("写入文件消息失败: %v", err)
+	}
+
+	got, err := s.ChatFileByID(fid)
+	if err != nil {
+		t.Fatalf("按文件 ID 读取失败: %v", err)
+	}
+	if got.ID != m.ID || got.FileName != "季度报表.xlsx" || got.FileSize != 2048 ||
+		got.FileMime != m.FileMime || got.Kind != ChatFile {
+		t.Fatalf("文件消息元数据不一致: %+v", got)
+	}
+
+	if _, err := s.ChatFileByID("ffffffffffffffffffffffffffffffff"); err != ErrNotFound {
+		t.Fatalf("不存在的文件 ID 应返回 ErrNotFound，实际 %v", err)
+	}
+
+	// 再发一条普通消息，让文件消息落到保留范围之外
+	if _, err := s.AppendChat(ChatMessage{
+		Kind: ChatText, UserID: 3, Username: "bob", Body: "后一条",
+	}); err != nil {
+		t.Fatalf("写入普通消息失败: %v", err)
+	}
+	n, files, err := s.PruneChat(1, 0)
+	if err != nil || n != 1 {
+		t.Fatalf("清理应删除 1 条，实际 %d（%v）", n, err)
+	}
+	if len(files) != 1 || files[0] != fid {
+		t.Fatalf("清理应带回文件 ID %s，实际 %v", fid, files)
+	}
+	if _, err := s.ChatFileByID(fid); err != ErrNotFound {
+		t.Fatalf("清理后文件消息应不存在，实际 %v", err)
 	}
 }

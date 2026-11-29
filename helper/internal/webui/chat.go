@@ -14,8 +14,15 @@ package webui
 // 在线成员是内存态（连接集合按账号聚合），helper 重启即清空，不进库。
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +42,11 @@ const (
 	chatPageMax   = 200              // 历史单页上限
 	chatPingEvery = 30 * time.Second // 心跳间隔
 	chatRecheck   = 30 * time.Second // 登录态复查间隔
+
+	chatFileMax     = 50 << 20 // 单个文件上限（50MB）
+	chatFileBodyMax = chatFileMax + (1 << 20)
+	chatFileNameMax = 120 // 文件名最大字符数
+	chatFileIDLen   = 32  // 16 字节随机数的 hex 长度
 )
 
 // chatPeer 聊天室在线成员（同一账号多标签页只算一个人）
@@ -175,6 +187,8 @@ func (s *Server) registerChat(mux *http.ServeMux) {
 	mux.Handle("GET /api/chat/messages", s.auth.RequireAuth(http.HandlerFunc(s.handleChatMessages)))
 	mux.Handle("GET /api/chat/notice", s.auth.RequireAuth(http.HandlerFunc(s.handleChatNotice)))
 	mux.Handle("POST /api/chat/send", s.auth.RequireAuth(http.HandlerFunc(s.handleChatSend)))
+	mux.Handle("POST /api/chat/upload", s.auth.RequireAuth(http.HandlerFunc(s.handleChatUpload)))
+	mux.Handle("GET /api/chat/files/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleChatFile)))
 	mux.Handle("DELETE /api/chat/messages/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleChatDelete)))
 	mux.Handle("/api/chat/ws", s.auth.RequireAuth(http.HandlerFunc(s.handleChatWS)))
 }
@@ -331,6 +345,257 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"messages": []*store.ChatMessage{msg}})
 }
 
+// ---------- 文件 ----------
+
+// 允许在浏览器里直接预览的类型：只列位图。
+// SVG/HTML 一律当下载，避免同源脚本被当成页面执行；PDF、Office 文档也只下载。
+var chatImageTypes = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+	"image/bmp":  true,
+}
+
+// newChatFileID 生成文件 ID（16 字节随机 hex，不可猜测，也直接用作磁盘文件名）
+func newChatFileID() (string, error) {
+	buf := make([]byte, chatFileIDLen/2)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// validChatFileID 校验文件 ID：只允许小写 hex，天然挡住路径穿越。
+func validChatFileID(s string) bool {
+	if len(s) != chatFileIDLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanChatFileName 只保留文件名本身：去掉路径部分与控制字符，并限制长度。
+func cleanChatFileName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, name))
+	if name == "." || name == ".." {
+		return ""
+	}
+	if runes := []rune(name); len(runes) > chatFileNameMax {
+		name = string(runes[:chatFileNameMax])
+	}
+	return name
+}
+
+// sniffChatFileMime 读取文件头判断真实类型（不信任浏览器报的 Content-Type）。
+func sniffChatFileMime(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	return http.DetectContentType(head[:n]), nil
+}
+
+// handleChatUpload POST /api/chat/upload（multipart/form-data，字段名 file）
+//
+// 文件流式落到 <filesDir>/<fileID>，再写一条 kind=file 的消息并广播；
+// 聊天框里只显示文件卡片或图片缩略图，点开才取文件内容。
+func (s *Server) handleChatUpload(w http.ResponseWriter, r *http.Request) {
+	id, _ := auth.FromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, chatFileBodyMax)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "请用 multipart/form-data 上传文件")
+		return
+	}
+	part, err := chatFilePart(mr)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer part.Close()
+
+	name := cleanChatFileName(part.FileName())
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "缺少文件名")
+		return
+	}
+	if err := os.MkdirAll(s.filesDir, 0o700); err != nil {
+		writeError(w, http.StatusInternalServerError, "创建文件目录失败: "+err.Error())
+		return
+	}
+	fileID, err := newChatFileID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "生成文件 ID 失败: "+err.Error())
+		return
+	}
+	final := filepath.Join(s.filesDir, fileID)
+	tmp := final + ".part"
+
+	f, err := os.Create(tmp)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "保存文件失败: "+err.Error())
+		return
+	}
+	size, cerr := io.Copy(f, part)
+	if err := f.Close(); cerr == nil {
+		cerr = err
+	}
+	if cerr != nil {
+		_ = os.Remove(tmp)
+		var tooBig *http.MaxBytesError
+		if errors.As(cerr, &tooBig) {
+			writeError(w, http.StatusRequestEntityTooLarge, "文件过大（最大 50MB）")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "读取上传内容失败: "+cerr.Error())
+		return
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		_ = os.Remove(tmp)
+		writeError(w, http.StatusInternalServerError, "保存文件失败: "+err.Error())
+		return
+	}
+	mimeType, err := sniffChatFileMime(final)
+	if err != nil {
+		_ = os.Remove(final)
+		writeError(w, http.StatusInternalServerError, "识别文件类型失败: "+err.Error())
+		return
+	}
+
+	display := id.DisplayName
+	if display == "" {
+		display = id.Username
+	}
+	msg, err := s.st.AppendChat(store.ChatMessage{
+		Kind: store.ChatFile, UserID: id.UserID, Username: id.Username,
+		DisplayName: display, Role: id.Role, Body: name,
+		FileID: fileID, FileName: name, FileSize: size, FileMime: mimeType,
+	})
+	if err != nil {
+		_ = os.Remove(final)
+		writeError(w, http.StatusInternalServerError, "保存消息失败: "+err.Error())
+		return
+	}
+	s.chat.broadcast(chatEvent{Type: "message", Message: msg})
+	if err := s.st.Audit(store.AuditEntry{
+		UserID: id.UserID, Username: id.Username, Action: store.ActionChatFile,
+		Target: "聊天室", Detail: name + "（" + formatFileSize(size) + "）",
+		IP: auth.ClientIP(r),
+	}); err != nil {
+		s.prog.Error("写聊天室文件审计失败: %v", err)
+	}
+	writeJSON(w, map[string]any{"messages": []*store.ChatMessage{msg}})
+}
+
+// chatFilePart 从 multipart 流里找到字段名为 file 的第一段
+func chatFilePart(mr *multipart.Reader) (*multipart.Part, error) {
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("没有收到文件")
+		}
+		if err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				return nil, errors.New("文件过大（最大 50MB）")
+			}
+			return nil, errors.New("解析上传内容失败: " + err.Error())
+		}
+		if p.FormName() == "file" {
+			return p, nil
+		}
+		_ = p.Close()
+	}
+}
+
+// handleChatFile GET /api/chat/files/{id}
+//
+// 图片（png/jpeg/gif/webp/bmp）内联展示，并带一年期的私有缓存：
+// 文件 ID 不可变，刷新页面后浏览器直接命中缓存，不再回源。
+// 其它类型一律 application/octet-stream + attachment，只能下载后本地查看。
+func (s *Server) handleChatFile(w http.ResponseWriter, r *http.Request) {
+	fileID := r.PathValue("id")
+	if !validChatFileID(fileID) {
+		writeError(w, http.StatusNotFound, "文件不存在")
+		return
+	}
+	m, err := s.st.ChatFileByID(fileID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "文件不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取文件信息失败: "+err.Error())
+		return
+	}
+	f, err := os.Open(filepath.Join(s.filesDir, fileID))
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "文件已被清理")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取文件失败: "+err.Error())
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取文件失败: "+err.Error())
+		return
+	}
+
+	h := w.Header()
+	if chatImageTypes[m.FileMime] {
+		h.Set("Content-Type", m.FileMime)
+		h.Set("Content-Disposition", mime.FormatMediaType("inline",
+			map[string]string{"filename": m.FileName}))
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		h.Set("ETag", `"`+fileID+`"`)
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment",
+			map[string]string{"filename": m.FileName}))
+		h.Set("Cache-Control", "private, no-store")
+	}
+	http.ServeContent(w, r, m.FileName, info.ModTime(), f)
+}
+
+// formatFileSize 字节数转人类可读文本（审计日志用，与前端卡片风格一致）
+func formatFileSize(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	units := []string{"KB", "MB", "GB", "TB"}
+	v := float64(n)
+	i := -1
+	for v >= unit && i < len(units)-1 {
+		v /= unit
+		i++
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64) + " " + units[i]
+}
+
 // chatDenied 「有权限但权限不够」：映射 403，与内部错误（500）区分开。
 type chatDenied struct{ msg string }
 
@@ -437,6 +702,13 @@ func (s *Server) handleChatDelete(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.st.DeleteChat(msgID); err != nil {
 		writeError(w, http.StatusInternalServerError, "撤回失败: "+err.Error())
 		return
+	}
+	// 文件消息：撤回时顺手删掉磁盘上的文件，不必等保留策略兜底
+	if m.FileID != "" {
+		if err := os.Remove(filepath.Join(s.filesDir, m.FileID)); err != nil &&
+			!errors.Is(err, os.ErrNotExist) {
+			s.prog.Error("删除聊天文件失败: %v", err)
+		}
 	}
 	s.chat.broadcast(chatEvent{Type: "deleted", ID: msgID})
 

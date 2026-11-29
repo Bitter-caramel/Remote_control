@@ -1805,6 +1805,150 @@ input[type="checkbox"] {
   word-break: break-word;
 }
 
+/* 文件消息：图片是缩略图（点开预览），其它是一张可点击下载的卡片。
+   自己发的文件气泡不再用强调色铺底，否则和卡片里的内容抢注意力。 */
+.chat-bubble.file,
+.chat-item.mine .chat-bubble.file {
+  padding: 4px;
+  background: var(--bg-4);
+  border-color: var(--line);
+  color: var(--fg);
+}
+.chat-item.mine .chat-bubble.file::before {
+  border-left: none;
+  border-bottom: none;
+  border-right: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+
+.chat-thumb-wrap {
+  display: block;
+  max-width: 240px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-2);
+  cursor: zoom-in;
+}
+.chat-thumb {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+  background: var(--bg-2);
+}
+.chat-thumb-name {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: var(--fg-mute);
+  word-break: break-all;
+}
+
+.chat-file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 8px 10px;
+  color: var(--fg);
+  text-decoration: none;
+}
+.chat-file-ext {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--fg-mute);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+.chat-file-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chat-file-name {
+  font-size: 12.5px;
+  word-break: break-all;
+}
+.chat-file-size {
+  font-size: 11px;
+  color: var(--fg-mute);
+}
+.chat-file-dl {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--fg-mute);
+}
+.chat-file-card:hover .chat-file-dl {
+  color: var(--accent);
+}
+.chat-file-gone {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--fg-mute);
+}
+
+.chat-file-btn {
+  padding: 3px 10px;
+}
+.chat-file-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.chat-upload {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* 图片预览浮层：铺满窗口，Esc 或点空白关闭 */
+.chat-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.82);
+}
+.chat-viewer[hidden] {
+  display: none;
+}
+.chat-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  color: #fff;
+  font-size: 12.5px;
+}
+.chat-viewer-bar .grow {
+  flex: 1;
+}
+.chat-viewer-bar .mini-btn {
+  text-decoration: none;
+}
+.chat-viewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-viewer-img {
+  flex: 1;
+  min-height: 0;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 80px);
+  margin: 12px;
+  object-fit: contain;
+}
+
 /* @我：被点名的片段用强调色，气泡加一圈描边，扫一眼就能看到 */
 .chat-mention {
   color: var(--accent);

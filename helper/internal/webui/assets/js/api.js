@@ -123,6 +123,39 @@
       request("POST", "/api/chat/send", { kind: kind || "text", text: text, bot_id: botID || "" }),
     chatDelete: (id) =>
       request("DELETE", "/api/chat/messages/" + encodeURIComponent(id)),
+    /* 聊天室文件：multipart 上传。用 XHR 而不是 fetch，是为了拿到上传进度；
+       上传成功后返回 {messages:[文件消息]}，与 WS 广播的是同一条（前端按 ID 去重）。 */
+    chatUpload: (file, onProgress) =>
+      new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/chat/upload");
+        xhr.responseType = "text";
+        if (xhr.upload && onProgress) {
+          xhr.upload.onprogress = function (e) {
+            if (e.lengthComputable) onProgress(e.loaded, e.total);
+          };
+        }
+        xhr.onload = function () {
+          var data = null;
+          try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
+          if (xhr.status === 401) {
+            window.UI.session.expired();
+            reject(new Error("登录状态已失效"));
+            return;
+          }
+          if (xhr.status < 200 || xhr.status >= 300) {
+            reject(new Error((data && data.error) || "HTTP " + xhr.status));
+            return;
+          }
+          resolve(data);
+        };
+        xhr.onerror = function () {
+          reject(new Error("无法连接服务器，请检查网络"));
+        };
+        var fd = new FormData();
+        fd.append("file", file, file.name);
+        xhr.send(fd);
+      }),
 
     /* 机器管理（管理员） */
     botsAll: () => request("GET", "/api/bots/all"),

@@ -22,7 +22,7 @@ package webui
 //	插件功能（features/*）：见 features.go 导入清单与各功能包注释（当前：file 文件传输）
 //	见 context_api.go：/api/bots/{id}/ctx、/api/ctx/*、/api/me/*（申请 / 授权 / 默认可看 / 我的上下文）
 //	见 replay_api.go：/api/replay/settings（命令历史回放保留策略，管理员）
-//	见 chat.go：/api/chat/*（公共运维聊天室：历史、发送、撤回、WebSocket 推送）
+//	见 chat.go：/api/chat/*（公共运维聊天室：历史、发送、文件、撤回、WebSocket 推送）
 //	见 admin.go：/api/users*、/api/bots/all、机器分级与备注
 
 import (
@@ -53,18 +53,20 @@ var assetsFS embed.FS
 
 // Server Web 控制台
 type Server struct {
-	m    *core.Manager
-	prog *logx.ProgramLog
-	st   *store.Store
-	auth *auth.Authenticator
-	up   websocket.Upgrader
-	chat *chatHub
+	m        *core.Manager
+	prog     *logx.ProgramLog
+	st       *store.Store
+	auth     *auth.Authenticator
+	up       websocket.Upgrader
+	chat     *chatHub
+	filesDir string // 聊天室文件存放目录（文件名即 file_id）
 }
 
-// Register 把 Web 控制台挂到 mux 上
+// Register 把 Web 控制台挂到 mux 上。
+// filesDir 是聊天室文件目录，由调用方按部署位置决定；目录不存在时在首次上传时创建。
 func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
-	st *store.Store, a *auth.Authenticator) *Server {
-	s := &Server{m: m, prog: prog, st: st, auth: a}
+	st *store.Store, a *auth.Authenticator, filesDir string) *Server {
+	s := &Server{m: m, prog: prog, st: st, auth: a, filesDir: filesDir}
 	s.up = websocket.Upgrader{CheckOrigin: s.sameOrigin}
 
 	static, err := fs.Sub(assetsFS, "assets")

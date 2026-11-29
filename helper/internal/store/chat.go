@@ -18,6 +18,7 @@ const (
 	ChatText   = "text"   // 普通发言
 	ChatAlert  = "alert"  // 告警（可指向某台机器）
 	ChatNotice = "notice" // 公告（管理员发布，界面置顶展示）
+	ChatFile   = "file"   // 文件（只由上传接口产生）
 )
 
 // ValidChatKind 是否为可主动发送的消息类型
@@ -27,19 +28,25 @@ func ValidChatKind(kind string) bool {
 
 // ChatMessage 一条聊天室消息
 type ChatMessage struct {
-	ID          int64     `json:"id"`
-	Kind        string    `json:"kind"`
-	UserID      int64     `json:"user_id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	Role        int       `json:"role"`
-	RoleName    string    `json:"role_name"`
-	Body        string    `json:"body"`
-	BotID       string    `json:"bot_id"` // 告警指向的机器，可为空
-	At          time.Time `json:"at"`
+	ID          int64  `json:"id"`
+	Kind        string `json:"kind"`
+	UserID      int64  `json:"user_id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Role        int    `json:"role"`
+	RoleName    string `json:"role_name"`
+	Body        string `json:"body"`
+	BotID       string `json:"bot_id"` // 告警指向的机器，可为空
+	// 文件消息的元数据（kind=file 时非零）。文件字节不在库里，见 files 目录。
+	FileID   string    `json:"file_id,omitempty"`
+	FileName string    `json:"file_name,omitempty"`
+	FileSize int64     `json:"file_size,omitempty"`
+	FileMime string    `json:"file_mime,omitempty"`
+	At       time.Time `json:"at"`
 }
 
-const chatCols = `id, kind, user_id, username, display_name, role, body, bot_id, created_at`
+const chatCols = `id, kind, user_id, username, display_name, role, body, bot_id,
+	file_id, file_name, file_size, file_mime, created_at`
 
 func scanChat(row interface{ Scan(...any) error }) (*ChatMessage, error) {
 	var (
@@ -47,7 +54,8 @@ func scanChat(row interface{ Scan(...any) error }) (*ChatMessage, error) {
 		at int64
 	)
 	if err := row.Scan(&m.ID, &m.Kind, &m.UserID, &m.Username, &m.DisplayName,
-		&m.Role, &m.Body, &m.BotID, &at); err != nil {
+		&m.Role, &m.Body, &m.BotID, &m.FileID, &m.FileName, &m.FileSize,
+		&m.FileMime, &at); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -66,10 +74,12 @@ func (s *Store) AppendChat(m ChatMessage) (*ChatMessage, error) {
 	}
 	var id int64
 	err := s.db.QueryRow(`INSERT INTO chat_messages
-		(kind, user_id, username, display_name, role, body, bot_id, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		(kind, user_id, username, display_name, role, body, bot_id,
+		 file_id, file_name, file_size, file_mime, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING id`,
 		m.Kind, m.UserID, m.Username, m.DisplayName, m.Role, m.Body, m.BotID,
+		m.FileID, m.FileName, m.FileSize, m.FileMime,
 		toTS(at)).Scan(&id)
 	if err != nil {
 		return nil, err
@@ -83,6 +93,12 @@ func (s *Store) AppendChat(m ChatMessage) (*ChatMessage, error) {
 // ChatByID 按 ID 取消息
 func (s *Store) ChatByID(id int64) (*ChatMessage, error) {
 	return scanChat(s.db.QueryRow(`SELECT `+chatCols+` FROM chat_messages WHERE id = $1`, id))
+}
+
+// ChatFileByID 按文件 ID 取文件消息（file_id 随机且不可变，命中一条即可）。
+func (s *Store) ChatFileByID(fileID string) (*ChatMessage, error) {
+	return scanChat(s.db.QueryRow(`SELECT `+chatCols+` FROM chat_messages
+		WHERE file_id = $1 ORDER BY id DESC LIMIT 1`, fileID))
 }
 
 // ListChat 取历史消息，按时间正序返回（前端直接 append）。
@@ -179,34 +195,65 @@ func (s *Store) ListChatAfter(afterID int64, limit int) ([]ChatMessage, error) {
 
 // PruneChat 清理聊天室历史：只保留最新 keep 条，并删除超过 maxAge 的旧消息。
 // 公告不做特殊保留——条数上限本身已能保住近期公告，否则「永久钉子」会越积越多。
-func (s *Store) PruneChat(keep int, maxAge time.Duration) (int64, error) {
+// 第二个返回值是被清理消息对应的文件 ID（去重前的原始列表），
+// 文件字节存在 helper 的磁盘目录里，由调用方据此删除。
+func (s *Store) PruneChat(keep int, maxAge time.Duration) (int64, []string, error) {
 	if keep <= 0 {
 		keep = 5000
 	}
-	var total int64
+	var (
+		total int64
+		files []string
+	)
 
 	// 1) 超出条数上限的旧消息（按 ID 保序，ID 即写入顺序）
-	res, err := s.db.Exec(`DELETE FROM chat_messages WHERE id <= COALESCE(
-		(SELECT MAX(id) - $1 FROM chat_messages), 0)`, keep)
+	rows, err := s.db.Query(`DELETE FROM chat_messages WHERE id <= COALESCE(
+		(SELECT MAX(id) - $1 FROM chat_messages), 0) RETURNING file_id`, keep)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	if n, err := res.RowsAffected(); err == nil {
-		total += n
+	n, fs, err := collectChatFiles(rows)
+	if err != nil {
+		return 0, nil, err
 	}
+	total += n
+	files = append(files, fs...)
 
 	// 2) 超过保留期的消息
 	if maxAge > 0 {
-		res, err = s.db.Exec(`DELETE FROM chat_messages WHERE created_at < $1`,
-			toTS(time.Now().Add(-maxAge)))
+		rows, err = s.db.Query(`DELETE FROM chat_messages WHERE created_at < $1
+			RETURNING file_id`, toTS(time.Now().Add(-maxAge)))
 		if err != nil {
-			return total, err
+			return total, files, err
 		}
-		if n, err := res.RowsAffected(); err == nil {
-			total += n
+		n, fs, err = collectChatFiles(rows)
+		if err != nil {
+			return total, files, err
+		}
+		total += n
+		files = append(files, fs...)
+	}
+	return total, files, nil
+}
+
+// collectChatFiles 统计 DELETE ... RETURNING file_id 的行数并收集非空的文件 ID。
+func collectChatFiles(rows *sql.Rows) (int64, []string, error) {
+	defer rows.Close()
+	var (
+		n     int64
+		files []string
+	)
+	for rows.Next() {
+		var fid string
+		if err := rows.Scan(&fid); err != nil {
+			return n, files, err
+		}
+		n++
+		if fid != "" {
+			files = append(files, fid)
 		}
 	}
-	return total, nil
+	return n, files, rows.Err()
 }
 
 // LatestNotice 最新一条公告（没有则返回 ErrNotFound）
