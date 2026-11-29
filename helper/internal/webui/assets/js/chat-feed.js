@@ -79,9 +79,10 @@
     });
   }
 
-  // 只统计别人发的新消息；撤回留痕等系统消息也算一条，与微信一致
+  // 只统计别人发的新消息；撤回留痕这类系统提示不算，红点只提示真内容
   function countUnread(m) {
     if (!m || !m.id || counted[m.id]) return;
+    if (m.kind === "system") return;
     if (m.user_id && m.user_id === state().userID) return;
     if (m.id <= lastRead) return;
     counted[m.id] = true;
@@ -244,10 +245,24 @@
     isOpen: function () { return !!ws && ws.readyState === WebSocket.OPEN; },
     peers: function () { return peerList.slice(); },
     notice: function () { return latestNotice; },
+    lastRead: function () { return lastRead; },
     onEvent: onEvent,
     onStatus: onStatus,
     markRead: markRead,
   };
+
+  /* 同一账号在另一个标签页里读了消息：这里跟着清零，避免这个标签页一直亮着红点 */
+  window.addEventListener("storage", function (e) {
+    if (!started || e.key !== readKey()) return;
+    var v = parseInt(e.newValue, 10) || 0;
+    if (v <= lastRead) return;
+    lastRead = v;
+    if (unread || hot) {
+      unread = 0;
+      hot = false;
+      paintBadge();
+    }
+  });
 
   /* 外壳启动完成后再连：此时登录态已就绪，页面不会再被登录卡片挡住 */
   document.addEventListener("ra:ready", start);

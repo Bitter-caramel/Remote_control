@@ -1392,6 +1392,21 @@ input[type="checkbox"] {
   font-size: 11px;
 }
 
+/* 「以下为新消息」：打开聊天室时标出上次读到的位置 */
+.chat-new-sep {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 4px;
+  user-select: none;
+}
+.chat-new-sep > span {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 11px;
+}
+
 /* 系统消息：居中灰底，像微信的「你撤回了一条消息」 */
 .chat-item.system {
   display: block;
@@ -1775,6 +1790,14 @@ input[type="checkbox"] {
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
+}
+/* 点成员＝@他：只有可点的成员行才有 role=button（自己那一行不可点） */
+.chat-member[role="button"] {
+  cursor: pointer;
+  transition: background var(--t) var(--ease);
+}
+.chat-member[role="button"]:hover {
+  background: var(--bg-3);
 }
 .chat-member-avatar {
   width: 26px;

@@ -75,6 +75,7 @@
     var sending = false;
     var disposed = false;
     var mode = "text";   // text | alert | notice
+    var readPos = UI.chatFeed.lastRead(); // 打开时的已读位置，用于标「以下为新消息」
     var tipTimer = null;
     var offEvent = null;   // 取消订阅实时事件
     var offStatus = null;  // 取消订阅连接状态
@@ -270,6 +271,13 @@
       return frag;
     }
 
+    // 「以下为新消息」：打开面板时记住上次读到哪，之前没看过的从这里往后排
+    function newSep() {
+      var el = UI.el("div", "chat-new-sep");
+      el.append(UI.el("span", null, "以下为新消息"));
+      return el;
+    }
+
     function makeItem(m, prev) {
       if (m.kind === "system") {
         var sys = UI.el("div", "chat-item system");
@@ -359,10 +367,16 @@
       }
       var frag = document.createDocumentFragment();
       var prev = null;
+      var newMarked = false;
       list.forEach(function (m) {
         if (m.id) {
           if (seen[m.id]) return;
           seen[m.id] = true;
+        }
+        // 只在第一次进入时标一次；之后新来的消息本来就是实时看到的
+        if (!newMarked && readPos && m.id && m.id > readPos) {
+          frag.append(newSep());
+          newMarked = true;
         }
         messages.push(m);
         var sep = timeSeparator(prev && prev.at, m.at);
@@ -413,6 +427,20 @@
 
     /* ---------- 侧栏：成员与命令 ---------- */
 
+    /* 点在线成员把「@名字」插到光标处：比手打准确，也提示了这个用法 */
+    function mention(name) {
+      if (!name) return;
+      var pos = input.selectionStart === undefined ? input.value.length : input.selectionStart;
+      var before = input.value.slice(0, pos);
+      var after = input.value.slice(pos);
+      var text = (before && !/\s$/.test(before) ? " " : "") + "@" + name + " ";
+      input.value = before + text + after;
+      var caret = before.length + text.length;
+      input.setSelectionRange(caret, caret);
+      syncSend();
+      input.focus();
+    }
+
     function renderSide() {
       sideBody.textContent = "";
       countEl.textContent = peers.length > 0 ? peers.length + " 人在线" : "";
@@ -437,7 +465,12 @@
           if (p.conns > 1) name.textContent += " ×" + p.conns;
           info.append(name, UI.el("div", "chat-member-role", p.role_name));
           row.append(info);
-          if (p.user_id === me.userID) row.title = "这是你自己";
+          if (p.user_id === me.userID) {
+            row.title = "这是你自己";
+          } else {
+            row.title = "点击 @ " + p.display;
+            UI.clickable(row, function () { mention(p.display); });
+          }
           sideBody.append(row);
         });
       }
@@ -515,6 +548,11 @@
       var list = (res && res.messages) || [];
       hasMore = list.length >= PAGE;
       moreWrap.hidden = !hasMore;
+      // 请求期间实时推送可能已经插入了更新的消息：合并进来，别被历史整页覆盖
+      var maxID = list.length ? list[list.length - 1].id : 0;
+      messages.forEach(function (m) {
+        if (!m.id || m.id > maxID) list.push(m);
+      });
       renderAll(list);
       loaded = true;
       // 首屏的消息接口顺带返回最新公告，不再单独请求
