@@ -100,25 +100,37 @@
       setBadge(b.buffered ? "心跳异常" : "在线", b.buffered ? "warn" : "");
     }
 
-    async function load() {
-      var list;
-      try {
-        list = await UI.api.bots();
-      } catch (e) {
-        if (disposed) return;
-        setBadge("读取失败", "bad");
-        badge.title = e.message;
-        return;
-      }
-      if (disposed) return;
-      render((list || []).filter(function (b) { return b.id === botID; })[0] || null);
+    /* 机器列表本来就由导航每 3 秒轮询一次，这里直接读它的结果，
+       既不会让「在线」状态停在打开面板那一刻，也不用再打一次接口。 */
+    function currentBot() {
+      var list = (UI.nav && UI.nav.list()) || [];
+      var hit = list.filter(function (b) { return b.id === botID; })[0];
+      if (hit) return hit;
+      /* 导航还没拿到数据时沿用挂载时的快照，避免闪一下「离线」 */
+      if (list.length === 0 && ctx.bot && ctx.bot.id === botID) return ctx.bot;
+      return null;
     }
 
+    function sigOf(b) {
+      if (!b) return "off";
+      return [b.name, b.os, b.addr, b.buffered ? 1 : 0, b.ctx_count || 0].join("|");
+    }
+
+    function refresh() {
+      var b = currentBot();
+      var sig = sigOf(b);
+      if (sig === lastSig) return;
+      lastSig = sig;
+      render(b);
+    }
+
+    var lastSig = sigOf(ctx.bot || null);
     render(ctx.bot || null);
-    load();
+    var timer = setInterval(function () { if (!disposed) refresh(); }, 3000);
 
     return function dispose() {
       disposed = true;
+      clearInterval(timer);
     };
   }
 
