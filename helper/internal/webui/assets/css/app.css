@@ -1776,9 +1776,32 @@ input[type="checkbox"] {
   background: var(--danger-weak);
   border: 1px solid var(--danger-line);
   border-radius: var(--r-s);
+  display: flex;
+  align-items: center;
 }
 .chat-tip[hidden] {
   display: none;
+}
+.chat-tip .mini-btn {
+  margin-left: 8px;
+  flex: none;
+}
+
+/* 斜杠命令补全：贴在输入框上方，方向键/hover 高亮当前项 */
+.chat-cmds {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+}
+.chat-cmds[hidden] {
+  display: none;
+}
+.chat-cmds .chat-cmd.active {
+  background: var(--bg-3);
+  border-left-color: var(--accent);
 }
 
 /* 侧栏：频道说明 / 在线成员 / 快捷命令 */

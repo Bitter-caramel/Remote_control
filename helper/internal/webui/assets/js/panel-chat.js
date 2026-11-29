@@ -164,6 +164,72 @@
 
     stage.append(head, body, compose);
 
+    /* ---------- 斜杠命令补全 ---------- */
+
+    /* 输入 "/" 时在输入框上方列出可用命令：方向键选、Tab/Enter 补全、Esc 收起。
+       命令清单与右侧「快捷命令」同源（COMMANDS），权限过滤也共用一份逻辑。 */
+    function eligibleCommands() {
+      return COMMANDS.filter(function (c) {
+        if (c.needOperate && !me.canOperate) return false;
+        if (c.minRole && me.role < c.minRole) return false;
+        return true;
+      });
+    }
+
+    var cmdBox = UI.el("div", "chat-cmds");
+    cmdBox.hidden = true;
+    compose.insertBefore(cmdBox, row);
+
+    var cmdShown = [];
+    var cmdPick = 0;
+
+    function closeCmds() {
+      cmdBox.hidden = true;
+      cmdShown = [];
+      cmdPick = 0;
+    }
+
+    function applyCommand(c) {
+      input.value = c.arg ? c.cmd + " " : c.cmd;
+      closeCmds();
+      syncSend();
+      var caret = input.value.length;
+      input.setSelectionRange(caret, caret);
+      input.focus();
+    }
+
+    function renderCmds() {
+      var text = input.value;
+      /* 只有「整串以 / 开头且还没打空格」时才提示，已经在写参数就不再打扰 */
+      if (text.charAt(0) !== "/" || /\s/.test(text)) {
+        closeCmds();
+        return;
+      }
+      var prefix = text.toLowerCase();
+      var hits = eligibleCommands().filter(function (c) {
+        return c.cmd.indexOf(prefix) === 0;
+      });
+      if (hits.length === 0) {
+        closeCmds();
+        return;
+      }
+      if (cmdPick >= hits.length) cmdPick = 0;
+      cmdShown = hits;
+
+      cmdBox.textContent = "";
+      hits.forEach(function (c, i) {
+        var item = UI.el("div", "chat-cmd" + (i === cmdPick ? " active" : ""));
+        item.append(UI.el("code", null, c.cmd), UI.el("span", "desc", c.desc));
+        /* 用 mousedown：click 之前输入框会先失焦，列表可能已被收起 */
+        item.addEventListener("mousedown", function (ev) {
+          ev.preventDefault();
+          applyCommand(c);
+        });
+        cmdBox.append(item);
+      });
+      cmdBox.hidden = false;
+    }
+
     /* ---------- 提示与滚动 ---------- */
 
     function setStatus(text, cls) {
@@ -172,8 +238,17 @@
     }
 
     // 错误提示独立于连接状态：连接断了和「这条消息没发出去」是两件事
-    function showTip(msg) {
-      tipEl.textContent = msg;
+    function showTip(msg, onRetry) {
+      tipEl.textContent = "";
+      tipEl.append(UI.el("span", null, msg));
+      if (onRetry) {
+        var retry = UI.el("button", "mini-btn", "重试");
+        retry.addEventListener("click", function () {
+          tipEl.hidden = true;
+          onRetry();
+        });
+        tipEl.append(retry);
+      }
       tipEl.hidden = false;
       if (tipTimer) clearTimeout(tipTimer);
       tipTimer = setTimeout(function () { tipEl.hidden = true; }, 6000);
@@ -476,9 +551,7 @@
       }
 
       sideBody.append(UI.el("div", "chat-side-title", "快捷命令"));
-      COMMANDS.forEach(function (c) {
-        if (c.needOperate && !me.canOperate) return;
-        if (c.minRole && me.role < c.minRole) return;
+      eligibleCommands().forEach(function (c) {
         var row = UI.el("div", "chat-cmd");
         row.append(UI.el("code", null, c.cmd), UI.el("span", "desc", c.desc));
         row.title = "点击填入输入框：" + c.cmd;
@@ -524,7 +597,8 @@
         if (mode !== "text") setMode("text");
         input.focus();
       } catch (e) {
-        if (!disposed) showTip("发送失败：" + e.message);
+        /* 输入框内容保留，用户可以直接点提示里的「重试」 */
+        if (!disposed) showTip("发送失败：" + e.message, send);
       } finally {
         sending = false;
         syncSend();
@@ -686,12 +760,36 @@
     alertBtn.addEventListener("click", function () { setMode("alert"); });
     noticeBtn.addEventListener("click", function () { setMode("notice"); });
     input.addEventListener("keydown", function (e) {
+      /* 命令列表开着时优先用它：上下选、Tab/Enter 补全、Esc 收起 */
+      if (!cmdBox.hidden) {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          var n = cmdShown.length;
+          cmdPick = (cmdPick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+          renderCmds();
+          return;
+        }
+        if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing) {
+          e.preventDefault();
+          if (cmdShown[cmdPick]) applyCommand(cmdShown[cmdPick]);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeCmds();
+          return;
+        }
+      }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         send();
       }
     });
-    input.addEventListener("input", syncSend);
+    input.addEventListener("input", function () {
+      cmdPick = 0;
+      renderCmds();
+      syncSend();
+    });
     logEl.addEventListener("scroll", refreshJump);
 
     /* ---------- 启动 ---------- */
