@@ -24,6 +24,8 @@
     var events = [];
     var filter = ""; // "" = 全部
     var disposed = false;
+    var sideSig = null; // 左列签名：来源与条数没变就不重建
+    var listSig = null; // 列表签名：数据没变就不重建（保住滚动位置）
 
     var statusEl = UI.el("span", "status", "");
     var titleEl = UI.el("span", "title", "播报");
@@ -42,7 +44,6 @@
     /* 左列：全部 + 从已拉取事件里派生的机器（不再请求 /api/bots，
        这样已下线机器的历史记录依然可以筛选） */
     function renderSide() {
-      sideBody.textContent = "";
       var seen = {};
       var bots = [];
       events.forEach(function (ev) {
@@ -52,6 +53,14 @@
       });
       bots.sort(function (a, b) { return a.id < b.id ? -1 : 1; });
 
+      var sig = filter + ";" + events.length + ";" + bots.map(function (b) {
+        return b.id + "|" + b.name;
+      }).join(";");
+      if (sig === sideSig) return;
+      sideSig = sig;
+
+      sideBody.textContent = "";
+
       var all = UI.el("div", "row" + (filter === "" ? " active" : ""));
       var allMain = UI.el("div", "row-main");
       allMain.append(
@@ -59,7 +68,7 @@
         UI.el("div", "row-sub", events.length + " 条记录")
       );
       all.append(allMain);
-      all.addEventListener("click", function () { filter = ""; renderSide(); renderList(); });
+      UI.clickable(all, function () { filter = ""; renderSide(); renderList(); });
       sideBody.append(all);
 
       bots.forEach(function (b) {
@@ -68,16 +77,31 @@
         var n = events.filter(function (e) { return e.bot_id === b.id; }).length;
         main.append(UI.el("div", "row-title", b.name), UI.el("div", "row-sub", b.id + " · " + n + " 条"));
         row.append(main);
-        row.addEventListener("click", function () { filter = b.id; renderSide(); renderList(); });
+        UI.clickable(row, function () { filter = b.id; renderSide(); renderList(); });
         sideBody.append(row);
       });
     }
 
     function renderList() {
-      listEl.textContent = "";
       var shown = filter ? events.filter(function (e) { return e.bot_id === filter; }) : events;
+      var sig = filter + ";" + shown.map(function (ev) {
+        return [ev.time, ev.kind, ev.bot_id, ev.actor, ev.detail].join("|");
+      }).join(";");
+      if (sig === listSig) return;
+      listSig = sig;
+
+      /* 新记录插在顶部：记下用户当前读到哪，重建后按高度差补回去 */
+      var oldTop = listEl.scrollTop;
+      var oldHeight = listEl.scrollHeight;
+      var atTop = oldTop <= 8;
+
+      listEl.textContent = "";
       if (shown.length === 0) {
-        listEl.append(UI.el("div", "empty", "暂无记录"));
+        listEl.append(UI.empty({
+          icon: "events",
+          title: filter ? "这台机器还没有播报" : "暂无播报记录",
+          hint: "有人接入或释放机器时，这里会留下一条记录。",
+        }));
         return;
       }
       shown.forEach(function (ev) {
@@ -91,6 +115,7 @@
         );
         listEl.append(item);
       });
+      listEl.scrollTop = atTop ? 0 : Math.max(0, oldTop + (listEl.scrollHeight - oldHeight));
     }
 
     async function load() {

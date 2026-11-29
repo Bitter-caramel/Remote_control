@@ -12,6 +12,10 @@
     var entries = [];
     var current = null;
     var disposed = false;
+    var sideSig = "";      // 左列签名：来源没变就不重建，避免每轮刷新把列表闪一下
+    var textSig = null;    // 正文上次的文本：没变就不重写，保住滚动位置
+    var loadedOnce = false; // 首次显示直接滚到底
+    var triedNav = false;   // 直接停在 #logs 时补拉一次机器列表
 
     var statusEl = UI.el("span", "status", "");
     var titleEl = UI.el("span", "title", "日志");
@@ -27,14 +31,27 @@
     refreshBtn.addEventListener("click", function () { load(); });
     sideHead.append(UI.el("span", "title", "日志"), UI.el("span", "grow"), refreshBtn);
 
-    function renderRows() {
+    /* 日志是追加写的：默认跟到底，但用户往上翻看历史时不能把他拽回底部 */
+    function atBottom() {
+      return view.scrollHeight - view.scrollTop - view.clientHeight < 8;
+    }
+
+    function renderSide() {
+      /* 签名带上当前选中项：只切来源时列表内容没变，但高亮要跟着动 */
+      var sig = (current ? current.key : "") + ";" + entries.map(function (it) {
+        return [it.key, it.label, it.sub].join("|");
+      }).join(";");
+      if (sig === sideSig) return;
+      sideSig = sig;
+
       sideBody.textContent = "";
       entries.forEach(function (it) {
         var row = UI.el("div", "row" + (current && it.key === current.key ? " active" : ""));
         var main = UI.el("div", "row-main");
         main.append(UI.el("div", "row-title", it.label), UI.el("div", "row-sub", it.sub));
         row.append(main);
-        row.addEventListener("click", function () { pick(it); });
+        row.title = it.label + (it.sub ? " · " + it.sub : "");
+        UI.clickable(row, function () { pick(it); });
         sideBody.append(row);
       });
     }
@@ -42,53 +59,76 @@
     function pick(it) {
       current = it;
       titleEl.textContent = it.label;
-      renderRows();
+      renderSide();
+      loadedOnce = false; // 换来源等同首次打开：直接到底
       load();
     }
 
     async function buildEntries() {
       var list = [{ key: "program", label: "程序日志", sub: "program.log", kind: "program" },
                   { key: "bots", label: "机器连接记录", sub: "bots.log", kind: "bots" }];
-      try {
-        var bots = await UI.api.bots();
-        (bots || []).forEach(function (b) {
-          list.push({
-            key: "bot:" + b.id,
-            label: b.name || b.id,
-            sub: "终端录像 · " + b.id,
-            kind: "bot",
-            id: b.id,
-          });
-        });
-      } catch (e) {
-        /* 机器列表取不到时仍可看前两类日志 */
+      /* 机器来源直接复用导航已经拿到的列表：本面板每 5 秒刷新一次，
+         没必要再单独打一次 /api/bots */
+      var bots = UI.nav ? UI.nav.list() : [];
+      if (bots.length === 0 && !triedNav && UI.nav) {
+        triedNav = true;
+        try {
+          await UI.nav.refresh();
+          bots = UI.nav.list();
+        } catch (e) {
+          /* 取不到就只显示前两类日志 */
+        }
       }
+      (bots || []).forEach(function (b) {
+        list.push({
+          key: "bot:" + b.id,
+          label: b.name || b.id,
+          sub: "终端录像 · " + b.id,
+          kind: "bot",
+          id: b.id,
+        });
+      });
       if (disposed) return;
+
       entries = list;
-      if (!current || !entries.some(function (it) { return it.key === current.key; })) {
+      var still = current && entries.filter(function (it) { return it.key === current.key; })[0];
+      if (still) {
+        current = still;
+      } else {
         current = entries[0];
         titleEl.textContent = current.label;
+        textSig = null;
+        loadedOnce = false;
       }
-      renderRows();
+      renderSide();
     }
 
     async function load() {
       if (!current) return;
+      var follow = !loadedOnce || atBottom();
+      var keepTop = view.scrollTop;
       try {
         var data = await UI.api.logs(current.kind, current.id);
         if (disposed) return;
         if (data.error) {
-          view.textContent = "读取失败: " + data.error;
+          view.textContent = "读取失败：" + data.error;
+          textSig = null;
           statusEl.textContent = "读取失败";
           statusEl.className = "status bad";
           return;
         }
-        view.textContent = data.text || "（暂无内容）";
+        var text = data.text || "（暂无内容）";
+        if (text !== textSig) {
+          textSig = text;
+          view.textContent = text;
+          view.scrollTop = follow ? view.scrollHeight : keepTop;
+        }
+        loadedOnce = true;
         statusEl.textContent = "更新于 " + new Date().toLocaleTimeString();
         statusEl.className = "status";
       } catch (e) {
         if (disposed) return;
-        statusEl.textContent = "读取失败: " + e.message;
+        statusEl.textContent = "读取失败：" + e.message;
         statusEl.className = "status bad";
       }
     }

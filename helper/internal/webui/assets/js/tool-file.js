@@ -97,20 +97,52 @@
       xhr.send(f);
     });
 
-    getBtn.addEventListener("click", function () {
+    getBtn.addEventListener("click", async function () {
       var path = getInput.value.trim();
       if (!path) {
         getStatus.textContent = "请输入被控端文件路径";
         return;
       }
       var url = "/api/bots/" + encodeURIComponent(botID) + "/file?path=" + encodeURIComponent(path);
-      var a = document.createElement("a");
-      a.href = url;
-      a.download = "";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      getStatus.textContent = "已发起下载（若未弹出请检查浏览器设置）";
+
+      getBtn.disabled = true;
+      getStatus.textContent = "下载中…";
+      try {
+        /* 不用 <a href> 直连：会话失效时后端返回的是 401 JSON，
+           浏览器会把它当文件存成 error.json，看上去像下载成功了。 */
+        var resp = await fetch(url, { cache: "no-store" });
+        if (resp.status === 401) {
+          UI.session.expired();
+          getStatus.textContent = "登录状态已失效，请重新登录";
+          return;
+        }
+        if (!resp.ok) {
+          var reason = "";
+          try {
+            var d = await resp.json();
+            reason = d && d.error;
+          } catch (e) {
+            /* 不是 JSON 就用状态码 */
+          }
+          getStatus.textContent = "下载失败：" + (reason || "HTTP " + resp.status);
+          return;
+        }
+        var blob = await resp.blob();
+        var name = path.split(/[\\/]/).pop() || "download";
+        var href = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = href;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(href); }, 10000);
+        getStatus.textContent = "已开始下载：" + name;
+      } catch (e) {
+        getStatus.textContent = "下载失败：" + e.message;
+      } finally {
+        getBtn.disabled = false;
+      }
     });
 
     return function dispose() {
