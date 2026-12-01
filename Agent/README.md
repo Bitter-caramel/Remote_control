@@ -41,7 +41,7 @@
 按顺序确认（以下路径相对仓库根目录）：
 
 1. 有编译好的程序：`bin/helper.exe`、`bin/user.exe`
-   （没有就双击 `scripts/build-helper-windows.bat` 与 `scripts/build-user-windows.bat`，需要 Go 1.21+）。
+   （没有就双击 `scripts/build-helper-windows.bat` 与 `scripts/build-user-windows.bat`，需要 Go 1.26.5+）。
 2. helper 主程序已启动并常驻（人工启动或后台启动均可）。
 3. 至少一台目标机运行着 user.exe 并注册成功。
 4. 你的 CLI 与 helper 主程序在**同一台机器、同一用户**下运行（自动查找 `logs/agent_endpoint.json`）。

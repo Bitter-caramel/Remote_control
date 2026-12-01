@@ -34,6 +34,12 @@ user/
 │   │   ├── pty_unix.go         #     Linux：/dev/ptmx 真伪终端（回显/信号/行编辑由内核行规程完成）
 │   │   └── shell_other.go      #     其它类 Unix 平台（开发自测用）：sh -i 管道
 │   ├── exec/agentexec.go       #   Agent 一次性命令执行（独立 shell，不碰交互终端）
+│   ├── desktop/                #   远程桌面能力（与终端完全独立）
+│   │   ├── desktop.go          #     生命周期：抓屏循环、变化检测、声音开关、输入注入
+│   │   ├── screen_windows.go   #     Windows：GDI 抓屏（缩放到目标宽度）→ JPEG
+│   │   ├── input_windows.go    #     Windows：SendInput 注入鼠标 / 键盘
+│   │   ├── audio_windows.go    #     Windows：WASAPI 环回采集系统声音 → PCM
+│   │   └── *_other.go          #     非 Windows：抓屏返回「暂不支持」，保证可编译
 │   ├── sys/                    #   平台系统能力
 │   │   ├── sysinfo.go          #     系统信息探测（公共）
 │   │   ├── sysinfo_windows.go  #     Windows：版本号（主.次.构建号）
@@ -71,7 +77,7 @@ user/
 
 ### 前置要求
 
-- Go 1.21+（推荐最新稳定版）
+- Go 1.26.5+（`go.mod` 声明的版本）
 
 ### 编译为 exe（Windows）
 
@@ -168,6 +174,17 @@ GOOS=windows GOARCH=amd64 go build -o user.exe ./cmd/user
 - **断线不销毁**：会话与连接解耦，协助者断开 / 退出面板后 shell 继续存活，重连后现场仍在；
   只有**空闲超过 10 分钟**没有任何输入输出时，本机才自动回收该 shell，避免进程泄漏。
 - 你这边不会弹出新窗口，一切操作在协助者的终端里完成。
+
+### 远程桌面（画面 / 声音 / 键鼠）
+
+除了终端，协助者还可以在 Web 控制台的「远程桌面」面板里直接看你的屏幕、听系统声音、
+用鼠标键盘操作——与终端是两条**完全独立**的通道，互不影响：
+
+- 抓屏逐帧编码成 JPEG，**画面没变化时直接跳过**，不会空耗 CPU 与带宽；
+- 默认 1280 宽 / 15 FPS / JPEG 质量 70，协助者可在面板里调整（宽度 480–1920、5–30 FPS、质量 30–90）；
+- 声音走系统环回（WASAPI），由协助者按需开启，不开就不采集；
+- 目前**只有 Windows 被控端**实现了抓屏 / 输入 / 声音；非 Windows 平台会返回
+  「远程桌面画面目前仅支持 Windows 被控端」，终端等其它能力不受影响。
 
 ### 3. 退出
 
