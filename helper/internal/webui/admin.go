@@ -73,6 +73,13 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 初始口令由管理员设定（或服务端生成），管理员是知道它的：
+	// 与重置口令一样要求本人首次登录先改掉，避免「账号密码是管理员给的」长期存在。
+	if err := s.st.SetMustChangePassword(u.ID, true); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	u.MustChangePassword = true
 	s.audit(me, r, store.ActionUserCreate, u.Username, "角色="+store.RoleName(u.Role))
 	s.prog.Info("账号 %s 新建账号 %s（%s）", me.Username, u.Username, store.RoleName(u.Role))
 	writeJSON(w, map[string]any{"user": u, "password": generated})

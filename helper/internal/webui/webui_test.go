@@ -242,6 +242,20 @@ func TestMustChangePassword(t *testing.T) {
 	if code, _ := do(t, c2, "GET", e.base+"/api/bots", ""); code != http.StatusOK {
 		t.Fatalf("改完口令后读 /api/bots 期望 200，实际 %d", code)
 	}
+
+	// 新建账号同理：初始口令由管理员设定，首次登录也必须先改
+	code, body = do(t, admin, "POST", e.base+"/api/users",
+		`{"username":"newbie","password":"init-pass-123","role":2}`)
+	if code != http.StatusOK {
+		t.Fatalf("新建账号失败，状态码 %d，响应 %s", code, body)
+	}
+	fresh := e.client(t)
+	if code := e.login(t, fresh, "newbie", "init-pass-123"); code != http.StatusOK {
+		t.Fatalf("新账号登录期望 200，实际 %d", code)
+	}
+	if code, _ := do(t, fresh, "GET", e.base+"/api/bots", ""); code != http.StatusForbidden {
+		t.Fatalf("新账号首次登录读 /api/bots 期望 403，实际 %d", code)
+	}
 }
 
 // TestChatDeletePermission 本人可撤回自己的消息，普通用户不能撤回别人的

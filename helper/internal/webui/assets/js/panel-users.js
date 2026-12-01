@@ -123,7 +123,8 @@
       sec.append(UI.field("账号名", name), UI.field("显示名", display),
         UI.field("角色", role), UI.field("口令", pass));
       sec.append(UI.el("div", "tip",
-        "口令以 PBKDF2 加盐哈希保存，服务端不存明文；留空时生成的口令只在创建成功后显示一次。"));
+        "口令以 PBKDF2 加盐哈希保存，服务端不存明文；留空时生成的口令只在创建成功后显示一次。" +
+        "新账号首次登录需先修改口令，改完才能使用控制台。"));
 
       var btn = UI.el("button", "primary-btn", "创建账号");
       var err = UI.el("div", "tip bad");
