@@ -278,6 +278,9 @@ Go 程序（两个独立 Go module）组成：
   「播报」（占用 / 请求 / 释放历史）等；控制台收起再展开时保留各工具的表单状态；
 - **命令历史回放**：每个上下文按「段」落库（`context_segments` / `replay_settings` 表，
   按策略裁剪存储），重连后自动回放恢复画面；管理员可在面板配置回放策略；
+- **审计日志**：登录 / 登出 / 登录失败、账号与角色变更、机器等级与备注、上下文授权、
+  文件投放与下载、远程桌面接入、聊天室告警与公告都会写库；管理员可在「审计」面板
+  按分类与关键字查看最近 500 条（只读，不提供删除入口）；
 - **会话回收**：上下文 shell 与被控端连接解耦，断线不销毁；空闲超过 10 分钟
   （`sessionIdleTTL`）由被控端后台扫描回收，避免 shell 进程泄漏；单机上下文上限 5 个；
 - 前端功能面板通过 `registerPanel()` **自注册**，外壳只读注册表，新增功能不需要改外壳；
@@ -295,7 +298,8 @@ Go 程序（两个独立 Go module）组成：
   `GET /api/chat/files/{fileID}`（取文件：图片内联可预览，其它强制下载；加 `?thumb=1` 取 360px 缩略图）、
   `DELETE /api/chat/messages/{id}`（本人或管理员撤回）、`WS /api/chat/ws`（只推送新消息 / 撤回 / 在线成员）；
   管理员另有 `GET /api/bots/all`、`POST /api/bots/{id}/min-role|note`、
-  `GET|POST|DELETE /api/users*` 等用户与机器管理接口，以及 `GET|POST /api/replay/settings`
+  `GET|POST|DELETE /api/users*` 等用户与机器管理接口，`GET /api/audit?limit=`（审计日志），
+  以及 `GET|POST /api/replay/settings`
   （命令历史回放策略）；文件传输由功能插件注册：`GET|POST /api/bots/{id}/file`（下载 / 投放）；
 - 终端 WebSocket 的 `CheckOrigin` 只放行**同源**来源（无 Origin 的非浏览器客户端放行）；
   被控端接入的 `/ws` 会校验注册令牌（首次上线由服务端下发，见 `config.json` 的 `token`），
@@ -370,6 +374,7 @@ Remote_control/
 │   │       ├── admin.go          #     管理员接口：用户管理、机器分级
 │   │       ├── context_api.go    #     操作上下文接口（我的上下文、访问申请、授权管理、默认可看）
 │   │       ├── replay_api.go     #     命令历史回放接口（回放策略配置）
+│   │       ├── audit_api.go      #     审计日志查询接口（仅管理员，最近 N 条）
 │   │       ├── events.go         #     播报历史接口（按机器等级过滤）
 │   │       ├── chat.go           #     运维聊天室接口（历史 / 发送 / 撤回 / WS 推送）
 │   │       ├── features.go       #     功能插件空白导入清单（装配 features/ 下各包）

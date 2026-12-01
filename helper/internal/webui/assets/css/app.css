@@ -2254,6 +2254,100 @@ input[type="checkbox"] {
   }
 }
 
+/* ---------- 审计日志 ---------- */
+
+.audit-body {
+  display: block;
+  overflow-y: auto;
+  padding: 8px 16px 16px;
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.audit-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.audit-time {
+  flex: none;
+  width: 82px;
+  color: var(--fg-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-who {
+  flex: none;
+  width: 84px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-act {
+  flex: none;
+  width: 112px;
+  color: var(--accent);
+}
+
+.audit-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.audit-target {
+  flex: none;
+  max-width: 220px;
+  color: var(--fg);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-detail {
+  min-width: 0;
+  color: var(--fg-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-ip {
+  flex: none;
+  width: 110px;
+  text-align: right;
+  color: var(--fg-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 登录失败是要被看见的，其余动作保持中性 */
+.audit-row.bad .audit-act {
+  color: var(--danger);
+}
+
+@media (max-width: 1200px) {
+  .audit-act {
+    width: 96px;
+  }
+  .audit-ip {
+    display: none;
+  }
+}
+
 /* ---------- 登录页 ---------- */
 
 #login,

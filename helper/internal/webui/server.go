@@ -24,6 +24,7 @@ package webui
 //	见 replay_api.go：/api/replay/settings（命令历史回放保留策略，管理员）
 //	见 chat.go：/api/chat/*（公共运维聊天室：历史、发送、文件、撤回、WebSocket 推送）
 //	见 admin.go：/api/users*、/api/bots/all、机器分级与备注
+//	见 audit_api.go：/api/audit（审计日志，仅管理员）
 
 import (
 	"crypto/sha256"
@@ -163,6 +164,8 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("POST /api/users/{id}/password", a.RequireAdmin(http.HandlerFunc(s.handleUserPassword)))
 	mux.Handle("POST /api/users/{id}/disabled", a.RequireAdmin(http.HandlerFunc(s.handleUserDisabled)))
 	mux.Handle("DELETE /api/users/{id}", a.RequireAdmin(http.HandlerFunc(s.handleUserDelete)))
+	// 审计日志（仅管理员，见 audit_api.go）
+	mux.Handle("GET /api/audit", a.RequireAdmin(http.HandlerFunc(s.handleAuditList)))
 
 	// 命令历史回放保留策略（仅管理员）
 	mux.Handle("GET /api/replay/settings", a.RequireAdmin(http.HandlerFunc(s.handleReplayGet)))

@@ -188,6 +188,10 @@
     setUserDisabled: (id, disabled) =>
       request("POST", "/api/users/" + id + "/disabled", { disabled: disabled }),
     deleteUser: (id) => request("DELETE", "/api/users/" + id),
+
+    /* 审计日志（管理员）：最近 N 条，分类与关键字过滤在前端做 */
+    audit: (limit) =>
+      request("GET", "/api/audit" + (limit ? "?limit=" + encodeURIComponent(limit) : "")),
   };
 
   /* 角色档位，与服务端 store 包保持一致 */

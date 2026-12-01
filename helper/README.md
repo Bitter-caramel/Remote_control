@@ -40,7 +40,7 @@ helper/
 │   ├── term/                   #   控制台原始模式（UTF-8 代码页、VT 透传、Ctrl+] 脱离键）
 │   ├── panel/                  #   主控制面板：log / bots / bot / exit（含内嵌终端降级）
 │   ├── store/                  #   PostgreSQL 数据库（账号、机器等级、会话、审计、上下文、聊天室）
-│   │   ├── schema.sql          #     建表语句（go:embed，幂等；schema_version = 4）
+│   │   ├── schema.sql          #     建表语句（go:embed，幂等；schema_version = 7）
 │   │   ├── store.go            #     连接/建表、DefaultDSN、角色常量、时间与布尔转换
 │   │   ├── users.go            #     账号 CRUD、口令/角色/停用（改动即失效旧令牌）
 │   │   ├── bots.go             #     机器登记与可见等级 min_role
@@ -60,6 +60,7 @@ helper/
 │       ├── events.go           #     播报历史接口（按机器等级过滤）
 │       ├── context_api.go      #     操作上下文接口：列表/开新、观看与接续申请、授权、默认可看
 │       ├── replay_api.go       #     命令历史回放接口（段查询、保留策略设置）
+│       ├── audit_api.go        #     审计日志查询接口（仅管理员，最近 N 条）
 │       ├── chat.go             #     运维聊天室：历史翻页 / 发送 / 撤回 / WS 推送 / 斜杠命令
 │       ├── features.go         #     功能插件装配（空白导入 features/* 触发 init 自注册）
 │       ├── feat/               #     功能插件注册表与依赖注入（Manifest / MountAll）
@@ -305,6 +306,8 @@ http://<协助者机器的 IP>:8080/
 - **终端**：主区是一整块真终端（xterm.js），不是聊天式发送框。第二列列出当前在线机器，
   点开即可操作，按键直接透传到远端 shell，体验与 `bot [ID]` 弹窗完全一致。
 - **日志**：可直接查看 programlog / botslog / 每台机器的终端录像，无需去翻 `logs/` 目录。
+- **审计**（仅管理员）：登录 / 登出 / 登录失败、账号与角色变更、机器等级、上下文授权、
+  文件投放与下载、远程桌面、聊天室告警与公告都会写库；面板可按分类与关键字查看最近 500 条。
 - **聊天室**：公共运维频道（单频道，导航栏排在「日志」之前）。所有已登录账号都能发言，
   历史存在 PostgreSQL；**告警**（普通用户及以上，可 `@机器ID`）与**公告**（仅管理员，
   界面置顶）两种特殊消息；支持斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`。

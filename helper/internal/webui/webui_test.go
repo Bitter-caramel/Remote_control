@@ -199,6 +199,33 @@ func TestRoleGates(t *testing.T) {
 	}
 }
 
+// TestAuditList 审计日志只对管理员开放，且返回最近的登录记录
+func TestAuditList(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "admin", testPassword, store.RoleAdmin)
+	e.createUser(t, "operator", testPassword, store.RoleOperator)
+
+	admin := e.loginOK(t, "admin")
+	operator := e.loginOK(t, "operator")
+
+	if code, _ := do(t, operator, "GET", e.base+"/api/audit", ""); code != http.StatusForbidden {
+		t.Fatalf("普通用户读审计期望 403，实际 %d", code)
+	}
+	code, body := do(t, admin, "GET", e.base+"/api/audit?limit=10", "")
+	if code != http.StatusOK {
+		t.Fatalf("管理员读审计期望 200，实际 %d", code)
+	}
+	var out struct {
+		Entries []store.AuditEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || len(out.Entries) == 0 {
+		t.Fatalf("审计列表应为非空 JSON，实际 %s", body)
+	}
+	if out.Entries[0].Action != store.ActionLogin {
+		t.Fatalf("最新一条应为登录记录，实际 %s", out.Entries[0].Action)
+	}
+}
+
 // TestMustChangePassword 被管理员重置口令后，只放行看身份与改口令，改完才恢复
 func TestMustChangePassword(t *testing.T) {
 	e := newTestEnv(t)
