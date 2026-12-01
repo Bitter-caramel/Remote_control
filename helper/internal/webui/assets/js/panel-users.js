@@ -66,7 +66,8 @@
         var main = UI.el("div", "row-main");
         main.append(UI.el("div", "row-title", u.display_name || u.username));
         main.append(UI.el("div", "row-sub",
-          u.username + " · " + u.role_name + (u.disabled ? " · 已停用" : "")));
+          u.username + " · " + u.role_name + (u.disabled ? " · 已停用" : "") +
+          (u.must_change_password ? " · 待改口令" : "")));
         r.append(main);
         UI.clickable(r, function () {
           creating = false;
@@ -174,6 +175,10 @@
       info.append(UI.el("div", "kv", "账号：" + u.username));
       info.append(UI.el("div", "kv", "最近登录：" + UI.fmt.dateTime(u.last_login_at, "从未登录")));
       info.append(UI.el("div", "kv", "创建时间：" + UI.fmt.dateTime(u.created_at, "从未登录")));
+      if (u.must_change_password) {
+        info.append(UI.el("div", "kv",
+          "口令状态：仍是初始/重置口令，对方登录后必须先修改才能使用控制台"));
+      }
       box.append(info);
 
       var sec = UI.section("角色（决定能用哪些功能）");
