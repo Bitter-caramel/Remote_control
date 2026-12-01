@@ -404,8 +404,9 @@ const (
 
 4. **浏览器控制台已启用登录鉴权**：WebUI 的 `/api/*` 需要登录，账号口令以
    PBKDF2-HMAC-SHA256（每账号独立随机盐）哈希后存入 PostgreSQL 的 `users` 表，
-   会话令牌用 HS256 签名并以 `httpOnly` Cookie 下发；用户端接入的 `/ws` 仍不校验身份。
-   但**链路没有 TLS**，口令与 Cookie 在网络上以明文传输，且 WebSocket 升级时只做了同源校验。
+   会话令牌用 HS256 签名并以 `httpOnly` Cookie 下发；用户端接入的 `/ws` 会校验
+   首次上线时下发的注册令牌（`config.json` 的 `token`），只知道机器 ID 无法冒充。
+   但**链路没有 TLS**，口令、Cookie 与注册令牌在网络上以明文传输，且 WebSocket 升级时只做了同源校验。
    若必须在不可信网络中部署，请用防火墙限制来源 IP、或在前面加一层带 TLS 的反向代理，
    并优先通过 SSH 隧道 / VPN 访问，不要直接暴露 8080。
    另注意：`logs/helper.key`（令牌签名密钥，已加入 `.gitignore`）与数据库连接串 `RA_PG_DSN`
