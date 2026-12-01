@@ -62,6 +62,10 @@ Go 程序（两个独立 Go module）组成：
   目录、库里只存消息与元数据；图片（png/jpeg/gif/webp/bmp）可在浏览器直接预览并带一年期
   浏览器缓存，列表里只加载最长边 360px 的缩略图（jpeg/png/gif 首次访问自动生成并缓存），
   其它类型强制下载后查看；撤回或历史清理时磁盘文件与缩略图一并删除。
+- **远程桌面（屏幕 + 声音 + 键鼠）**：Web 控制台内置「远程桌面」面板，被控端逐帧推 JPEG
+  画面（慢客户端只取最新帧，不拖累被控端），可选回传 PCM 声音；键鼠 / 触控事件经操控端校验
+  「操控权」后注入被控端（一把独占的操控权，避免多人抢鼠标）。观察者只能看不能控，
+  降权 / 机器下线会立刻断开。Android 被控端只提供这一项能力（见「十、Android 被控端」）。
 - **唯一身份识别**：机器首次上线由操控端分配一个 `botID`（如 `B0fe9f554`）并保存到被控端本地
   `config.json`，之后靠它识别身份，重连后仍是同一台机器；同时下发一个注册令牌（`token`），
   之后每次上线都要带上，只有知道 `botID` 无法冒充该机器。
@@ -199,6 +203,10 @@ Go 程序（两个独立 Go module）组成：
 > - **文件传输**：`file_put` / `file_put_ack` / `file_get` / `file_get_chunk`
 >   （`FileID` 关联会话，`Path` 目标路径，`ChunkSize` / `ChunkSeq` / `ChunkLast` 分片，
 >   `Data` 为 Base64 分片内容）；
+> - **远程桌面**：`rd_start` / `rd_stop` / `rd_frame` / `rd_status` /
+>   `rd_audio_start` / `rd_audio_stop` / `rd_audio` / `rd_input`
+>   （画面帧与 PCM 同样走 Base64；`RDWidth` / `RDFPS` / `RDQuality` 控制画质，
+>   helper 转给浏览器时改走 WebSocket 二进制帧，不再二次编码）；
 > - **本地 CLI 对接**：`cli_hello` / `cli_hello_ack` / `cli_list` / `cli_list_ack` /
 >   `cli_exec` / `cli_result` / `cli_error`（供 `-cli` 模式与 Agent 脚本调用）。
 
@@ -332,7 +340,9 @@ Remote_control/
 │   ├── 多上下文控制模型重构.md    #   操作上下文模型设计（已实施）
 │   └── bot占用状态与播报面板.md   #   旧「独占控制 + 排队」设计（已被多上下文模型取代）
 │
-├── scripts/                      # ── 一键构建脚本（输出统一到 bin/）──
+├── scripts/                      # ── 一键构建 / 自检脚本（产物统一到 bin/，APK 例外）──
+│   ├── init-helper.ps1               # 环境自检 + 自动建库（init-helper.bat 双击版）
+│   ├── build-android-apk.ps1         # android/build/remoteassist-bot.apk（.bat 双击版）
 │   ├── build-helper-windows.bat      # bin/helper.exe
 │   ├── build-helper-linux-amd64.bat  # bin/helper_linux_amd64（纯静态，无需 gcc）
 │   ├── build-helper-dll.bat          # bin/helper.dll（需要 gcc）
@@ -345,7 +355,7 @@ Remote_control/
 ├── Agent/                        # ── 给 AI Agent / 自动化脚本的 CLI 对接指南 ──
 │   └── README.md                 # helper.exe -cli list/exec 的完整契约与安全红线
 │
-├── android/                      # ── Android 被控端（屏幕接管）源码，build.ps1 直接出 APK ──
+├── android/                      # ── Android 被控端（屏幕接管）源码；构建脚本在 scripts/ ──
 │
 ├── helper/                       # ── 操控端（协助者端 / Server）独立 Go module ──
 │   ├── go.mod / go.sum           # module remoteassist-helper
@@ -385,7 +395,7 @@ Remote_control/
 │   │       ├── chat.go           #     运维聊天室接口（历史 / 发送 / 撤回 / WS 推送）
 │   │       ├── features.go       #     功能插件空白导入清单（装配 features/ 下各包）
 │   │       ├── feat/             #     功能插件注册表：Deps/Manifest/RegisterFeature/MountAll + HTTP 工具
-│   │       ├── features/         #     功能子包（init 自注册，如 features/file 文件传输）
+│   │       ├── features/         #     功能子包（init 自注册：file 文件传输、desktop 远程桌面）
 │   │       └── assets/           #     内嵌前端：index.html / css / js / vendor(xterm.js)
 │   ├── protocol/message.go       # 两端共用的消息协议（JSON + Base64 字节流）
 │   └── logx/                     # programlog + botslog + 每 bot 的 botlog（终端录像）
@@ -409,6 +419,12 @@ Remote_control/
     │   │   ├── shell_other.go    #     其它类 Unix 管道降级
     │   │   └── pty_unix.go       #     Linux 真 PTY（/dev/ptmx）
     │   ├── exec/agentexec.go     #   一次性命令执行（独立进程，不碰交互终端）
+    │   ├── desktop/              #   远程桌面：抓屏 JPEG / 系统声音 PCM / 键鼠注入
+    │   │   ├── desktop.go        #     生命周期 + 抓屏循环（变化检测）+ 输入注入入口
+    │   │   ├── screen_windows.go #     Windows GDI 抓屏（缩放到目标宽度）
+    │   │   ├── input_windows.go  #     Windows SendInput 注入
+    │   │   ├── audio_windows.go  #     Windows WASAPI 环回采集
+    │   │   └── *_other.go        #     非 Windows：返回「暂不支持」，保证可编译
     │   ├── sys/                  #   平台系统能力
     │   │   ├── sysinfo*.go       #     系统探测：Windows 版本号 / Linux os-release + 内核
     │   │   ├── console_*.go      #     控制台 UTF-8 代码页
@@ -448,7 +464,42 @@ user 进程的当前工作目录/
 
 ## 四、编译方式
 
-### 4.1 前置要求
+### 4.1 初始化与环境自检（克隆后先跑这一步）
+
+刚拉下来的项目只有源码：**数据库要自己建、端口要没人占、`bin\helper.exe` 要自己编**。
+这些都能用同一个脚本检查（也可以直接修）：
+
+```powershell
+# 在仓库根目录执行；加 -Build 时缺 bin\helper.exe 会顺手编译
+powershell -ExecutionPolicy Bypass -File scripts\init-helper.ps1 -Build
+```
+
+Windows 下也可以直接双击 `scripts\init-helper.bat`（等价，带 `pause`，跑完不会闪退）。
+
+脚本按顺序检查 8 项，输出「正常 / 警告 / 阻塞」三级：
+
+| # | 检查项 | 说明 |
+|---|--------|------|
+| 1 | Go 工具链 | 只运行已编译好的 exe 时缺了也只是一条警告 |
+| 2 | `RA_PG_DSN` 连接串 | 未设置时用默认 `postgres://ra:ra@127.0.0.1:5432/remoteassist?sslmode=disable` |
+| 3 | PostgreSQL 端口连通性 | 连不上会给出 `docker start ra-pg` 等处理办法 |
+| 4 | **目标数据库是否存在** | 不存在且有权限时**自动 `CREATE DATABASE`**；没权限则打印可直接复制的 `psql` 命令 |
+| 5 | 表结构版本（`schema_version`） | 空库会说明「首次启动自动建表」；落后于代码版本会提示自动升级 |
+| 6 | 监听端口（`RA_LISTEN` / `:8080`） | 被占用时打印占用进程，以及换端口的启动命令 |
+| 7 | 运行数据目录可写性 | `RA_HOME`，默认 `bin\`（即 exe 所在目录，`logs/`、`files/` 建在这里） |
+| 8 | `bin\helper.exe` 是否已编译 | 缺失时提示编译脚本；带 `-Build` 则当场编译 |
+
+执行 SQL 时优先用 `PATH` 里的 `psql`；没有就借用本机发布 5432 端口的 PG 容器
+（默认 `ra-pg`）里的 `psql`；两者都没有时只做端口检查，并打印手工建库命令。
+
+退出码：`0` = 没有阻塞问题（可以启动）；`1` = 存在阻塞启动的问题。
+脚本只读检查 + 建库，不会改动已有数据，可以随时重复执行。
+
+> **为什么需要建库这一步**：建表（`schema.sql`，幂等）由 `helper.exe` 启动时自动完成，
+> 但**库本身不会被创建**——`CREATE DATABASE` 必须由有建库权限的账号执行一次。
+> 项目自带的 `ra-pg` 容器里 `remoteassist` 库已存在，用默认连接串时无需额外操作。
+
+### 4.2 前置要求
 
 - **Go 工具链**：两个 module 的 `go.mod` 均声明 `go 1.26.5`，请安装不低于该版本的 Go；
   若使用较旧版本，建议启用 toolchain 自动下载，或手动把 `go.mod` 中的版本号下调后重试。
@@ -460,7 +511,9 @@ user 进程的当前工作目录/
   账号 `ra` / 口令 `ra`、库 `remoteassist`、端口 `5432`、数据卷 `ra_pgdata`）用 `docker start ra-pg`
   启动即可，**未设置开机自启**，重启电脑后需手动拉起。容器自带 `remoteassist` 库，
   表不用手工建：建表语句在 `helper/internal/store/schema.sql`，程序启动时幂等执行；
-  若自定义 `RA_PG_DSN` 指向别的库，需要先自行 `CREATE DATABASE`（表仍会自动建）。
+  若自定义 `RA_PG_DSN` 指向别的库，需要先建库：把连接串设置好后跑一次
+  `scripts\init-helper.ps1`，它会检查库是否存在并在有权限时自动 `CREATE DATABASE`；
+  表仍由程序启动时自动建。
 - **网络依赖**（首次编译会自动拉取）：
 
   | 端 | 依赖 | 版本 | 用途 |
@@ -471,7 +524,7 @@ user 进程的当前工作目录/
   | user | `github.com/gorilla/websocket` | v1.5.3 | WebSocket 长连接 |
   | user | `golang.org/x/sys` | v0.8.0 | ConPTY 间接依赖 |
 
-### 4.2 一键脚本（推荐）
+### 4.3 一键脚本（推荐）
 
 双击 `scripts/` 下对应脚本即可，产物统一输出到仓库根目录 `bin/`：
 
@@ -479,11 +532,12 @@ user 进程的当前工作目录/
 |------|------|
 | `scripts/build-helper-windows.bat` | `bin/helper.exe` |
 | `scripts/build-user-windows.bat` | `bin/user.exe` |
+| `scripts/build-android-apk.bat` | `android/build/remoteassist-bot.apk`（需 Android SDK + JDK 17，见第十节） |
 | `scripts/build-helper-linux-amd64.bat` | `bin/helper_linux_amd64`（纯静态，CentOS 等直接可跑） |
 | `scripts/build-user-linux-amd64.bat` | `bin/user_linux_amd64`（纯静态） |
 | `scripts/build-*-dll.bat` | `bin/*.dll`（`-buildmode=c-shared`，需 gcc/mingw） |
 
-### 4.3 手动编译
+### 4.4 手动编译
 
 两端各自是**独立的 Go module**，入口包在 `cmd/` 下：
 
@@ -505,7 +559,7 @@ go build -ldflags="-H windowsgui" -o ..\bin\user.exe ./cmd/user
 > ⚠️ 隐藏窗口后程序在后台静默运行，被控端看不到任何界面，也无法通过关窗口退出，
 > 只能从任务管理器结束进程。**请确保被控方知情并同意后再使用此选项。**
 
-### 4.4 交叉编译
+### 4.5 交叉编译
 
 ```powershell
 # Windows 上编译 Linux amd64（脚本已内置这三行）
@@ -520,7 +574,7 @@ cd user
 GOOS=windows GOARCH=amd64 go build -o user.exe ./cmd/user
 ```
 
-### 4.5 运行测试（可选）
+### 4.6 运行测试（可选）
 
 操控端内置端到端回归测试，覆盖「注册握手 → 本地 IPC 终端桥接与令牌鉴权 → 同机多接入（多窗口 / 多浏览器）→
 机器人下线通知 → 心跳 3 周期销毁」全链路：
@@ -553,13 +607,14 @@ go test ./... -v
 
 - **首次启动**：程序检测到账号表为空，自动创建管理员 `admin`，**默认口令为 `admin123`**
   （保存在 PostgreSQL 的 `users` 表里）。首次登录会强制先改口令，改完才能进入控制台；
-  管理员在「用户管理」面板**新建账号或重置他人口令**后，对方首次登录同样要先改口令。
+  管理员在「用户」面板**新建账号或重置他人口令**后，对方首次登录同样要先改口令。
   若清空了 `users` 表（`TRUNCATE users CASCADE`）或重建了数据库，重启后会重新创建初始管理员
   （会清空已有账号与审计记录）。
 - **角色**：1 观察者（只读，能旁观终端但输入被丢弃）、2 普通用户（可操作可见范围内的机器）、
-  3 管理员（可在「用户管理」「机器管理」面板里管理账号与机器）。
+  3 管理员（可在「用户」「机器管理」面板里管理账号与机器）。
 - **机器可见等级**：每台机器有一个 `min_role`（默认 2），只有角色值 ≥ 该等级的账号能看到并操作它，
-  由管理员在「机器管理」面板逐台调整。终端长连接每 5 秒复查一次权限，改动即时生效。
+  由管理员在「机器管理」面板逐台调整。终端长连接每 30 秒复核一次会话
+  （`feat.WatchSession`），被踢下线 / 改口令 / 停用会立即断开并跳回登录页。
 - 登录会话默认有效期 `auth.SessionTTL = 12h`（在 `helper/internal/auth/auth.go` 中调整）。
 
 ### 5.2 被控端（user）
@@ -597,10 +652,13 @@ go test ./... -v
 
 ### 6.1 快速开始（六步）
 
-**步骤 1｜编译两端**
+**步骤 1｜自检环境并编译两端**
 
 ```powershell
-# 推荐：双击 scripts/build-helper-windows.bat 和 scripts/build-user-windows.bat
+# 先跑一次自检（会检查 PG 是否可连、库是否存在、8080 是否被占，缺 exe 时顺手编译）
+powershell -ExecutionPolicy Bypass -File scripts\init-helper.ps1 -Build
+
+# 或者按需分别编译：双击 scripts/build-helper-windows.bat 和 scripts/build-user-windows.bat
 # 手动编译：
 cd D:\AAAGitProject\Remote_control\helper ; go build -o ..\bin\helper.exe ./cmd/helper
 cd D:\AAAGitProject\Remote_control\user   ; go build -o ..\bin\user.exe ./cmd/user
@@ -696,7 +754,7 @@ http://<操控端 IP>:8080/
 
 首次打开会要求登录：初始管理员账号 `admin`，**默认口令 `admin123`**（首次启动时已写入数据库），
 且首次登录必须先改口令，改完才能进入控制台。
-登录后可进入管理员的「用户管理」「机器管理」面板新增账号、调整权限与机器可见等级，
+登录后可进入管理员的「用户」「机器管理」面板新增账号、调整权限与机器可见等级，
 并可在「设置」中修改 `admin` 自己的口令。不同账号看到的机器列表可能不同
 （取决于机器的可见等级）。
 
@@ -734,6 +792,8 @@ http://<操控端 IP>:8080/
 | 程序运行日志 | `logs/program.log` | 监听启动、机器上线 / 下线、websocket 升级失败、心跳丢失等（INFO + ERROR） |
 | 主机清单 | `logs/bots.log` | 每行一条上线记录：`时间 \| botID \| 地址 \| botlogs/<botID>.log` |
 | 机器专属日志 | `logs/botlogs/<botID>.log` | 该机器的完整终端录像（命令 + 回显原样留存）+ 上下线、终端接入 / 脱离等 `[SYS]` 事件；**心跳不写入** |
+
+> 以上路径均相对 **helper.exe 所在目录**（`RA_HOME` 可覆盖），不是启动时的当前目录。
 
 ---
 
@@ -809,7 +869,8 @@ A：程序已在启动时把控制台代码页切到 UTF-8（`chcp 65001`），�
 管道降级模式对中文与交互式程序的支持较弱。
 
 **Q7：日志在哪？**
-A：`helper.exe` 所在工作目录的 `logs/` 下：`program.log`（程序日志）、`bots.log`（主机清单）、
+A：`helper.exe` **所在目录**（可用 `RA_HOME` 覆盖，与启动时的工作目录无关）下的 `logs/`：
+`program.log`（程序日志）、`bots.log`（主机清单）、
 `botlogs/<botID>.log`（每台机器的终端录像）。
 
 **Q8：想换监听端口 / 心跳参数怎么办？**
@@ -831,7 +892,7 @@ A：① 确认访问的是**操控端机器的 IP** 而不是 `127.0.0.1`（除�
 **Q11：浏览器控制台需要登录吗？初始口令是什么？**
 A：**需要登录**。首次启动会自动创建管理员 `admin`，**默认口令为 `admin123`**；
 首次登录必须先改口令，改完才能进控制台。
-登录后可在「用户管理」面板新增账号、改角色，也可在「设置」里修改自己的口令。
+登录后可在「用户」面板新增账号、改角色，也可在「设置」里修改自己的口令。
 若清空了 `users` 表（`TRUNCATE users CASCADE`）或重建了数据库，重启后会重新创建初始管理员
 （会清空已有账号与审计记录）。
 控制台目前已启用鉴权但**仍不做 TLS**，请只在可信网络内使用。
@@ -839,7 +900,24 @@ A：**需要登录**。首次启动会自动创建管理员 `admin`，**默认�
 **Q12：登录后打字没反应 / 看不到某台机器？**
 A：两种情况都跟**角色与机器可见等级**有关：观察者（角色 1）是只读身份，终端可旁观但输入会被丢弃；
 某台机器的 `min_role` 高于你的角色时，它对你就不可见、也无法操作。
-只有**管理员**能在「机器管理」里调整机器等级、在「用户管理」里调整账号角色。
+只有**管理员**能在「机器管理」里调整机器等级、在「用户」里调整账号角色。
+
+**Q13：启动就报「连接数据库失败」/ 新克隆的仓库怎么初始化？**
+A：先跑自检脚本，它会把原因定位到具体一项：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\init-helper.ps1
+```
+
+常见三种情况 —— ① PG 没启动：`docker start ra-pg`；② 库不存在（`database "remoteassist" does not exist`）：
+用 `scripts\init-helper.ps1` 自动建库，或用有权限的账号手工
+`psql -U ra -d postgres -c "CREATE DATABASE remoteassist;"`；③ 端口 8080 被占用：见 Q8 换端口。
+表结构不用管，`helper.exe` 首次启动会执行 `schema.sql` 自动建表。
+
+**Q14：库已经能连但控制台空白 / 表缺失？**
+A：说明库存在但表没建（例如连接串指向了一个空库）。直接启动一次 `helper.exe` 即可自动建表，
+启动日志里会打印「数据库已连接」；也可以在 `psql` 里执行
+`SELECT value FROM meta WHERE key='schema_version';` 确认版本号（当前代码为 `7`）。
 
 ---
 
@@ -875,7 +953,9 @@ A：两种情况都跟**角色与机器可见等级**有关：观察者（角色
 终端、文件、声音等能力暂不提供——收到 `ctx_open` 直接回错误，避免控制台一直等。
 
 - 源码：`android/`（纯 Java，零第三方依赖，自带最小 WebSocket 客户端）
-- 构建：`powershell -ExecutionPolicy Bypass -File android\build.ps1`
+- 构建：双击 `scripts\build-android-apk.bat`，或
+  `powershell -ExecutionPolicy Bypass -File scripts\build-android-apk.ps1`
+  （SDK 位置用环境变量 `ANDROID_SDK_ROOT` 指定，默认 `E:\android-sdk`）
   只用 SDK 的 `aapt2 / d8 / zipalign / apksigner` 与 JDK 的 `javac / keytool`，
   **不需要 Gradle / Android Studio**；产物在 `android/build/remoteassist-bot.apk`
 - 安装：`adb install -r android\build\remoteassist-bot.apk`
@@ -883,6 +963,9 @@ A：两种情况都跟**角色与机器可见等级**有关：观察者（角色
   同意系统录屏授权后自动注册上线；再到系统设置里打开本应用的无障碍服务，协助者才点得动。
 - 协议与桌面端完全一致（注册 / 心跳 / `rd_start` / `rd_frame` / `rd_input`），
   helper 侧无需改动。
+- 操控体验：触屏机器的画面里没有系统指针，控制台在操控时会按被控端 `os`
+  （`android*` / `ios*`）在画面内画一个**圆圈指针**，位置就是实际注入坐标，按下时变亮，
+  避免「知道自己点了，但不知道点在哪」。
 
 已知限制：
 

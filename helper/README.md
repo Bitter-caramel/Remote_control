@@ -38,7 +38,7 @@ helper/
 │   │   ├── client.go           #     -attach 模式：新 DOS 窗口中运行的专属终端进程
 │   │   └── window_*.go         #     Windows 弹窗 / 非 Windows 降级
 │   ├── term/                   #   控制台原始模式（UTF-8 代码页、VT 透传、Ctrl+] 脱离键）
-│   ├── panel/                  #   主控制面板：log / bots / bot / exit（含内嵌终端降级）
+│   ├── panel/                  #   主控制面板：log / bots / bot / put / get / exit（含内嵌终端降级）
 │   ├── store/                  #   PostgreSQL 数据库（账号、机器等级、会话、审计、上下文、聊天室）
 │   │   ├── schema.sql          #     建表语句（go:embed，幂等；schema_version = 7）
 │   │   ├── store.go            #     连接/建表、DefaultDSN、角色常量、时间与布尔转换
@@ -65,7 +65,8 @@ helper/
 │       ├── features.go         #     功能插件装配（空白导入 features/* 触发 init 自注册）
 │       ├── feat/               #     功能插件注册表与依赖注入（Manifest / MountAll）
 │       ├── features/           #     已注册功能插件子包
-│       │   └── file/           #       文件传输：put/get 分片通道（投放 / 下载）
+│       │   ├── file/           #       文件传输：put/get 分片通道（投放 / 下载）
+│       │   └── desktop/        #       远程桌面：JPEG 画面 / PCM 声音 / 键鼠注入 + 操控权
 │       └── assets/             #     index.html / css / js（含 panel-chat.js）/ vendor(xterm.js)
 ├── protocol/
 │   └── message.go              # 与用户端共用的消息协议（JSON，字节流用 base64 承载）
@@ -76,7 +77,8 @@ helper/
 
 编译产物统一输出到仓库根目录 `../bin/`；构建脚本在仓库根目录 `scripts/`。
 
-运行时会在**进程当前工作目录**生成 `logs/`：
+运行时会在 **exe 所在目录**（可用环境变量 `RA_HOME` 覆盖）生成 `logs/` 与 `files/`，
+与启动时的工作目录无关：
 
 ```
 logs/
@@ -100,12 +102,13 @@ logs/
 
 ### 前置要求
 
-- Go 1.21+（推荐最新稳定版）
+- Go 1.26.5+（`go.mod` 声明的版本）
 - **PostgreSQL**：程序启动就要连库（账号、审计、上下文、聊天室都在库里），连不上会直接报错退出。
   本机现成的 docker 容器 `ra-pg`（`postgres:16-alpine`，账号 `ra` / 口令 `ra`、库 `remoteassist`、
   端口 `5432`、数据卷 `ra_pgdata`）用 `docker start ra-pg` 启动即可；该容器**未设置开机自启**，
   机器重启后需要手动拉起。要换库请设置环境变量 `RA_PG_DSN`
-  （如 `postgres://用户:口令@主机:5432/库名?sslmode=disable`），并保证库已建好——表由程序自动创建。
+  （如 `postgres://用户:口令@主机:5432/库名?sslmode=disable`），并保证库已建好——表由程序自动创建，
+  库本身不会自动建（可先跑仓库根目录的 `scripts\init-helper.ps1`，它会检查并自动建库）。
 
 ### 编译为 exe（Windows）
 
@@ -445,7 +448,7 @@ A：① 访问的是**本机的 IP**而不是 `127.0.0.1`（除非就在本机�
 **Q：控制台要登录吗？初始口令是什么？**
 A：**需要登录**。首次启动会自动创建管理员 `admin`，默认口令固定为 **`admin123`**；
 首次登录会被强制要求先改口令（改完才能使用控制台），此后也可在「设置」里修改。
-也可新增其他账号；管理员在「用户管理」里**新建账号或重置他人口令**后，对方首次登录同样要先改口令。
+也可新增其他账号；管理员在「用户」里**新建账号或重置他人口令**后，对方首次登录同样要先改口令。
 忘记口令时可停掉程序，连库执行 `TRUNCATE users CASCADE` 后重启，重新创建初始管理员
 （会清空已有账号与审计）；具体命令见仓库根目录的 `操作数据库.md`。
 

@@ -4,8 +4,10 @@
 #   1. Android SDK 的 build-tools（aapt2 / d8 / zipalign / apksigner）与 platforms/*/android.jar
 #   2. JDK 的 javac / keytool
 #
-# 用法：powershell -ExecutionPolicy Bypass -File .\build.ps1
-# 可用环境变量 ANDROID_SDK_ROOT 指定 SDK 位置，默认 E:\android-sdk。
+# 用法（在仓库根目录或任意目录均可）：
+#   powershell -ExecutionPolicy Bypass -File scripts\build-android-apk.ps1
+# 或双击 scripts\build-android-apk.bat。
+# 可用环境变量 ANDROID_SDK_ROOT 指定 SDK 位置，默认 E:\android-sdk；产物在 android\build\。
 
 param(
     [string]$SdkRoot = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { 'E:\android-sdk' }),
@@ -14,9 +16,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# 脚本在 scripts\ 下，Android 工程在仓库根的 android\：两者都用绝对路径解析，
+# 从任意工作目录调用都不会找错目录。
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$main = Join-Path $here 'app\src\main'
-$out = Join-Path $here 'build'
+$android = Join-Path (Split-Path -Parent $here) 'android'
+if (-not (Test-Path (Join-Path $android 'app'))) {
+    throw "找不到 Android 工程：$android（本脚本应放在仓库的 scripts\ 目录下）"
+}
+$main = Join-Path $android 'app\src\main'
+$out = Join-Path $android 'build'
 
 $androidJar = Join-Path $SdkRoot "platforms\$Platform\android.jar"
 if (-not (Test-Path $androidJar)) {
@@ -84,7 +92,7 @@ $aligned = Join-Path $out 'aligned.apk'
 if ($LASTEXITCODE -ne 0) { throw 'zipalign 失败' }
 
 Write-Host '[6/6] 签名'
-$ks = Join-Path $here 'debug.keystore'
+$ks = Join-Path $android 'debug.keystore'
 if (-not (Test-Path $ks)) {
     & keytool -genkeypair -keystore $ks -alias ra -storepass android -keypass android `
         -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=RemoteAssist Bot' | Out-Null
