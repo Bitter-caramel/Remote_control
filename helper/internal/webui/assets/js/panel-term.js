@@ -60,6 +60,40 @@
     body.append(host);
     stage.append(head, ctxBar, ctxChoices, banner, body);
 
+    /* 手机软键盘没有 Esc / Tab / Ctrl / 方向键，补一条按键条。
+       只在触屏设备（没有悬停 + 粗指针）出现，桌面键盘齐全，不占这一行。 */
+    var keysBar = null;
+    if (window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches) {
+      keysBar = UI.el("div", "term-keys");
+      [
+        ["Esc", "\x1b"],
+        ["Tab", "\t"],
+        ["^C", "\x03"],
+        ["^D", "\x04"],
+        ["←", "\x1b[D"],
+        ["↑", "\x1b[A"],
+        ["↓", "\x1b[B"],
+        ["→", "\x1b[C"],
+      ].forEach(function (k) {
+        var btn = UI.el("button", "term-key", k[0]);
+        btn.type = "button";
+        /* 按下时不让按钮抢走终端的焦点，否则软键盘会被收起 */
+        btn.addEventListener("mousedown", function (e) { e.preventDefault(); });
+        btn.addEventListener("click", function () {
+          sendInput(k[1]);
+          term.focus();
+        });
+        keysBar.append(btn);
+      });
+      stage.append(keysBar);
+    }
+
+    /* 只有持锁（operator）时按键条才有意义，其余状态直接收起 */
+    function syncKeys() {
+      if (keysBar) keysBar.hidden = mode !== "operator";
+    }
+    syncKeys(); // 接入前先收起，避免出现一按没反应的按键
+
     var term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
@@ -145,6 +179,7 @@
 
     function renderCtxBar() {
       ctxActions.textContent = "";
+      syncKeys();
       if (!curCtx) {
         ctxInfo.textContent = "未接入任何操作上下文";
         return;
@@ -222,13 +257,15 @@
 
     term.onResize(sendSize);
 
-    term.onData(function (data) {
-      /* 不持有输入锁时不发送；服务端还会再拦一道 */
+    /* 键盘输入与按键条走同一条出口：不持有输入锁时不发送（服务端还会再拦一道） */
+    function sendInput(data) {
       if (!UI.session.state.canOperate || mode !== "operator") return;
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "input", data: UI.b64encode(data) }));
       }
-    });
+    }
+
+    term.onData(sendInput);
 
     function connect(ctxID) {
       if (ws) {
@@ -314,6 +351,7 @@
             var why = msg.text || "连接已结束";
             term.write("\r\n\x1b[31m[" + why + "]\x1b[0m\r\n");
             mode = "observer";
+            syncKeys();
             setStatus(why, "bad");
             hideBanner();
             break;
@@ -330,6 +368,7 @@
         ws = null;
         hideBanner();
         mode = "observer";
+        syncKeys();
         /* 4001 = 服务端发现会话失效：回登录页，别让人对着「重连」反复点 */
         if (ev && ev.code === 4001) {
           UI.session.expired();

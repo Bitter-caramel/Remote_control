@@ -1118,6 +1118,40 @@ input[type="checkbox"] {
   background: transparent !important;
 }
 
+/* 手机软键盘的按键条：Esc / Tab / Ctrl+C / 方向键，桌面端不出现 */
+.term-keys {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+}
+.term-key {
+  flex: 1 0 auto;
+  min-width: 42px;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.term-key:active {
+  background: var(--bg-4);
+  color: var(--fg);
+}
+.term-keys[hidden] {
+  display: none;
+}
+
 /* 日志视图 */
 .log-view {
   flex: 1;
