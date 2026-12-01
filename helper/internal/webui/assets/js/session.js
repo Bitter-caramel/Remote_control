@@ -9,7 +9,10 @@
 
   var UI = window.UI;
 
-  var state = { userID: 0, username: "", displayName: "", role: 0, canOperate: false };
+  var state = {
+    userID: 0, username: "", displayName: "", role: 0, canOperate: false,
+    mustChange: false,
+  };
 
   var mask = document.getElementById("login");
   var form = document.getElementById("login-card");
@@ -18,6 +21,15 @@
   var msgEl = document.getElementById("login-msg");
   var submitBtn = document.getElementById("login-submit");
   var toggleBtn = document.getElementById("login-toggle");
+
+  /* 强制改密卡片：初始口令或被管理员重置的口令，登录后必须先改掉 */
+  var chpwMask = document.getElementById("chpw");
+  var chpwForm = document.getElementById("chpw-card");
+  var chpwOld = document.getElementById("chpw-old");
+  var chpwNew = document.getElementById("chpw-new");
+  var chpwNew2 = document.getElementById("chpw-new2");
+  var chpwMsg = document.getElementById("chpw-msg");
+  var chpwSubmit = document.getElementById("chpw-submit");
 
   /* 只记账号名，密码永远不落地：下次打开省得再想自己叫什么 */
   var REMEMBER_KEY = "ra.login.user";
@@ -63,6 +75,7 @@
     state.displayName = u.display_name || u.username;
     state.role = u.role;
     state.canOperate = !!u.can_operate;
+    state.mustChange = !!u.must_change_password;
   }
 
   function setMsg(text) {
@@ -72,6 +85,7 @@
   }
 
   function showLogin(message) {
+    if (chpwMask) chpwMask.hidden = true;
     if (mask) mask.hidden = false;
     setMsg(message);
     if (userInput && !userInput.value) userInput.value = recallUser();
@@ -83,6 +97,29 @@
 
   function hideLogin() {
     if (mask) mask.hidden = true;
+  }
+
+  function setChpwMsg(text, bad) {
+    if (!chpwMsg) return;
+    chpwMsg.textContent = text || "";
+    chpwMsg.className = "login-msg" + (bad ? " bad" : "");
+  }
+
+  /* 强制改密：不构建任何面板，只留这一张卡片。
+     oldValue 用于把刚输入的口令直接填进去，省得再输一遍。 */
+  function showChpw(oldValue) {
+    hideLogin();
+    if (chpwMask) chpwMask.hidden = false;
+    if (chpwOld) chpwOld.value = oldValue || "";
+    if (chpwNew) chpwNew.value = "";
+    if (chpwNew2) chpwNew2.value = "";
+    setChpwMsg("");
+    var focusEl = oldValue ? chpwNew : chpwOld;
+    if (focusEl) focusEl.focus();
+  }
+
+  function hideChpw() {
+    if (chpwMask) chpwMask.hidden = true;
   }
 
   function setBusy(busy) {
@@ -99,8 +136,14 @@
       setMsg("");
       try {
         var name = userInput.value.trim();
-        applyUser(await UI.api.login(name, passInput.value));
+        var pw = passInput.value;
+        applyUser(await UI.api.login(name, pw));
         rememberUser(name);
+        /* 初始口令 / 被重置的口令：先改口令，改完再登录 */
+        if (state.mustChange) {
+          showChpw(pw);
+          return;
+        }
         hideLogin();
         /* 外壳已启动说明这是会话失效后的重新登录：旧面板、旧连接都还在，
            原地接着用会看到上一个账号的残留数据，因此整体刷新重来。 */
@@ -113,11 +156,51 @@
     });
   }
 
+  if (chpwForm) {
+    chpwForm.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      if (chpwSubmit && chpwSubmit.disabled) return;
+      setChpwMsg("");
+      if (!chpwOld.value) {
+        setChpwMsg("请输入当前口令", true);
+        return;
+      }
+      if (chpwNew.value.length < 6) {
+        setChpwMsg("新口令至少 6 位", true);
+        return;
+      }
+      if (chpwNew.value !== chpwNew2.value) {
+        setChpwMsg("两次输入的新口令不一致", true);
+        return;
+      }
+      if (chpwSubmit) {
+        chpwSubmit.disabled = true;
+        chpwSubmit.textContent = "提交中…";
+      }
+      try {
+        var res = await UI.api.changePassword(chpwOld.value, chpwNew.value);
+        /* 服务端已清掉 Cookie 与强制改密标记：回登录页用新口令重新登录 */
+        state.mustChange = false;
+        hideChpw();
+        showLogin((res && res.message) || "口令已更新，请用新口令重新登录");
+      } catch (e) {
+        setChpwMsg(e.message || "修改口令失败", true);
+      } finally {
+        if (chpwSubmit) {
+          chpwSubmit.disabled = false;
+          chpwSubmit.textContent = "修改并重新登录";
+        }
+      }
+    });
+  }
+
   /* 会话失效（登出、被踢下线、超时）：由 api.js 在收到 401 时调用 */
   function expired() {
     var wasLoggedIn = state.role !== 0;
     state.role = 0;
     state.canOperate = false;
+    state.mustChange = false;
+    hideChpw();
     if (wasLoggedIn) {
       showLogin("登录状态已失效，请重新登录");
     }
@@ -136,6 +219,10 @@
   async function boot() {
     try {
       applyUser(await UI.api.me());
+      if (state.mustChange) {
+        showChpw("");
+        return;
+      }
       hideLogin();
       UI.startShell();
     } catch (e) {

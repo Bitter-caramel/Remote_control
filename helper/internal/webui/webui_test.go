@@ -199,6 +199,51 @@ func TestRoleGates(t *testing.T) {
 	}
 }
 
+// TestMustChangePassword 被管理员重置口令后，只放行看身份与改口令，改完才恢复
+func TestMustChangePassword(t *testing.T) {
+	e := newTestEnv(t)
+	e.createUser(t, "admin", testPassword, store.RoleAdmin)
+	target := e.createUser(t, "operator", testPassword, store.RoleOperator)
+
+	admin := e.loginOK(t, "admin")
+	code, body := do(t, admin, "POST", e.base+"/api/users/"+strconv.FormatInt(target.ID, 10)+"/password",
+		`{"password":"reset-pass-789"}`)
+	if code != http.StatusOK {
+		t.Fatalf("管理员重置口令失败，状态码 %d，响应 %s", code, body)
+	}
+
+	c := e.client(t)
+	if code := e.login(t, c, "operator", "reset-pass-789"); code != http.StatusOK {
+		t.Fatalf("被重置口令的账号登录期望 200，实际 %d", code)
+	}
+	code, body = do(t, c, "GET", e.base+"/api/me", "")
+	if code != http.StatusOK {
+		t.Fatalf("强制改密期间读 /api/me 期望 200，实际 %d", code)
+	}
+	var me struct {
+		MustChange bool `json:"must_change_password"`
+	}
+	if err := json.Unmarshal(body, &me); err != nil || !me.MustChange {
+		t.Fatalf("/api/me 应返回 must_change_password=true，实际 %s", body)
+	}
+	if code, _ := do(t, c, "GET", e.base+"/api/bots", ""); code != http.StatusForbidden {
+		t.Fatalf("强制改密期间读 /api/bots 期望 403，实际 %d", code)
+	}
+	if code, body := do(t, c, "POST", e.base+"/api/me/password",
+		`{"old_password":"reset-pass-789","new_password":"new-pass-456"}`); code != http.StatusOK {
+		t.Fatalf("强制改密期间改口令期望 200，实际 %d，响应 %s", code, body)
+	}
+
+	// 改完标记应已清掉：新口令重新登录即可正常使用控制台
+	c2 := e.client(t)
+	if code := e.login(t, c2, "operator", "new-pass-456"); code != http.StatusOK {
+		t.Fatalf("用新口令登录期望 200，实际 %d", code)
+	}
+	if code, _ := do(t, c2, "GET", e.base+"/api/bots", ""); code != http.StatusOK {
+		t.Fatalf("改完口令后读 /api/bots 期望 200，实际 %d", code)
+	}
+}
+
 // TestChatDeletePermission 本人可撤回自己的消息，普通用户不能撤回别人的
 func TestChatDeletePermission(t *testing.T) {
 	e := newTestEnv(t)

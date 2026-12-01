@@ -80,6 +80,11 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "保存新口令失败: "+err.Error())
 		return
 	}
+	// 初始口令/被重置口令只认「本人改过一次」，此处顺手清掉强制改密标记
+	if err := s.st.SetMustChangePassword(id.UserID, false); err != nil {
+		writeError(w, http.StatusInternalServerError, "更新口令状态失败: "+err.Error())
+		return
+	}
 	s.audit(id, r, store.ActionSelfPassword, "", "修改自己的登录口令")
 
 	// 旧令牌已随 token_version 一起失效，顺手把浏览器 Cookie 也清掉，

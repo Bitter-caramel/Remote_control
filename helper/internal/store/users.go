@@ -26,6 +26,10 @@ type User struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 	LastLoginAt time.Time `json:"last_login_at"`
 
+	// MustChangePassword 必须先改口令（初始口令或被管理员重置过）。
+	// 为 true 时服务端只放行「看身份 / 改口令 / 登出」这几个接口。
+	MustChangePassword bool `json:"must_change_password"`
+
 	// TokenVersion 令牌版本：改口令/改角色/停用账号时 +1，
 	// 使该账号此前签发的所有令牌立即失效。不下发到前端。
 	TokenVersion int64 `json:"-"`
@@ -40,23 +44,25 @@ type Account struct {
 }
 
 const userCols = `id, username, display_name, role, disabled, token_version,
-	created_at, updated_at, last_login_at`
+	must_change_password, created_at, updated_at, last_login_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	var (
 		u   User
 		dis int
+		mcp int
 		ca  int64
 		ua  int64
 		la  int64
 	)
 	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &dis, &u.TokenVersion,
-		&ca, &ua, &la)
+		&mcp, &ca, &ua, &la)
 	if err != nil {
 		return nil, err
 	}
 	u.RoleName = RoleName(u.Role)
 	u.Disabled = dis != 0
+	u.MustChangePassword = mcp != 0
 	u.CreatedAt = fromTS(ca)
 	u.UpdatedAt = fromTS(ua)
 	u.LastLoginAt = fromTS(la)
@@ -141,12 +147,13 @@ func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	var (
 		a   Account
 		dis int
+		mcp int
 		ca  int64
 		ua  int64
 		la  int64
 	)
 	err := row.Scan(&a.ID, &a.Username, &a.DisplayName, &a.Role, &dis, &a.TokenVersion,
-		&ca, &ua, &la, &a.PasswordHash, &a.Salt, &a.Iterations)
+		&mcp, &ca, &ua, &la, &a.PasswordHash, &a.Salt, &a.Iterations)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -155,6 +162,7 @@ func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	}
 	a.RoleName = RoleName(a.Role)
 	a.Disabled = dis != 0
+	a.MustChangePassword = mcp != 0
 	a.CreatedAt = fromTS(ca)
 	a.UpdatedAt = fromTS(ua)
 	a.LastLoginAt = fromTS(la)
@@ -186,6 +194,14 @@ func (s *Store) SetUserPassword(id int64, hash, salt string, iterations int) err
 		`UPDATE users SET password_hash = $1, salt = $2, iterations = $3,
 			token_version = token_version + 1, updated_at = $4 WHERE id = $5`,
 		hash, salt, iterations, toTS(time.Now()), id)
+}
+
+// SetMustChangePassword 设置「必须先改口令」标记。
+// 只改标记，不动口令与令牌版本：本人改完口令后由改口令接口清掉此标记。
+func (s *Store) SetMustChangePassword(id int64, must bool) error {
+	return s.execAffecting(
+		`UPDATE users SET must_change_password = $1, updated_at = $2 WHERE id = $3`,
+		boolToInt(must), toTS(time.Now()), id)
 }
 
 // SetUserRole 调整角色，并使旧令牌立即失效（避免降权后仍持有管理员令牌）

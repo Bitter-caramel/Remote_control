@@ -42,6 +42,10 @@ type Identity struct {
 	DisplayName string
 	Role        int
 	SID         string
+
+	// MustChangePassword 仍在使用初始口令（或被管理员重置的口令），
+	// 必须先改口令：除查看身份、改口令、登出外一律拒绝。
+	MustChangePassword bool
 }
 
 // CanOperate 能否对机器执行操作（观察者只能看）
@@ -138,7 +142,7 @@ func (a *Authenticator) Login(username, password, ip, ua string) (string, *Ident
 	})
 	return token, &Identity{
 		UserID: acct.ID, Username: acct.Username, DisplayName: acct.DisplayName,
-		Role: acct.Role, SID: sid,
+		Role: acct.Role, SID: sid, MustChangePassword: acct.MustChangePassword,
 	}, nil
 }
 
@@ -185,7 +189,7 @@ func (a *Authenticator) Identify(r *http.Request) (*Identity, error) {
 	}
 	return &Identity{
 		UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
-		Role: u.Role, SID: claims.SID,
+		Role: u.Role, SID: claims.SID, MustChangePassword: u.MustChangePassword,
 	}, nil
 }
 
@@ -267,8 +271,23 @@ func (a *Authenticator) RequireAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "未登录或会话已失效")
 			return
 		}
+		// 仍持初始/被重置口令的账号只能改口令：否则默认口令可以一直用下去。
+		if id.MustChangePassword && !mustChangeAllowed(r.URL.Path) {
+			writeError(w, http.StatusForbidden, "请先修改初始口令")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 	})
+}
+
+// mustChangeAllowed 强制改口令期间仍然放行的接口：
+// 前端要靠 /api/me 知道该弹改密框，改完要能登出重登。
+func mustChangeAllowed(path string) bool {
+	switch path {
+	case "/api/me", "/api/me/password", "/api/logout":
+		return true
+	}
+	return false
 }
 
 // RequireRole 要求至少 min 档角色（含登录校验）

@@ -33,7 +33,8 @@ const (
 // v4：迁移到 PostgreSQL，并新增运维聊天室 chat_messages。
 // v5：聊天室支持文件消息（chat_messages 新增 file_* 列）。
 // v6：机器表新增注册令牌（bots.token），被控端上线必须带令牌。
-const schemaVersion = 6
+// v7：账号表新增 must_change_password（初始口令/被重置口令需先修改）。
+const schemaVersion = 7
 
 // DefaultDSN 默认连接串：本机 PG（由 docker 容器 ra-pg 提供）。
 // 生产/换库时用环境变量 RA_PG_DSN 覆盖。

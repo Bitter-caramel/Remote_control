@@ -214,16 +214,19 @@ type sessionInfo struct {
 	RoleName     string `json:"role_name"`
 	CanOperate   bool   `json:"can_operate"`
 	WatchDefault bool   `json:"watch_default"` // 用户级「默认可看」是否开启
+	// MustChangePassword 当前口令是初始口令或被管理员重置过，前端据此弹「强制改密」
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 func newSessionInfo(id *auth.Identity) sessionInfo {
 	return sessionInfo{
-		UserID:      id.UserID,
-		Username:    id.Username,
-		DisplayName: id.DisplayName,
-		Role:        id.Role,
-		RoleName:    store.RoleName(id.Role),
-		CanOperate:  id.CanOperate(),
+		UserID:             id.UserID,
+		Username:           id.Username,
+		DisplayName:        id.DisplayName,
+		Role:               id.Role,
+		RoleName:           store.RoleName(id.Role),
+		CanOperate:         id.CanOperate(),
+		MustChangePassword: id.MustChangePassword,
 	}
 }
 

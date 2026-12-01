@@ -201,12 +201,12 @@
 
       var pwBtn = UI.el("button", "icon-btn", "重置口令");
       pwBtn.addEventListener("click", async function () {
-        if (!window.confirm("重置 " + u.username + " 的口令？该账号已登录的会话会立即失效。")) return;
+        if (!window.confirm("重置 " + u.username + " 的口令？该账号已登录的会话会立即失效，下次登录需先修改口令。")) return;
         pwBtn.disabled = true;
         try {
           var out = await UI.api.setUserPassword(u.id, "");
           pendingSecret = (out && out.password) || "";
-          setStatus("已重置 " + u.username + " 的口令");
+          setStatus("已重置 " + u.username + " 的口令，对方下次登录需先修改");
           await load(u.id);
         } catch (e) {
           setStatus(e.message, true);

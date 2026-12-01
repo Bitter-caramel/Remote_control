@@ -149,6 +149,12 @@ func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 管理员重置的口令（尤其是随机生成的那个）本人必须再改一次，
+	// 否则重置口令会长期留在双方的聊天记录里。
+	if err := s.st.SetMustChangePassword(id, true); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	// 改口令后旧令牌已因 token_version 变化而失效，这里再把在线会话一并撤销
 	if _, err := s.st.RevokeUserSessions(id); err != nil {
 		s.prog.Error("撤销 %s 的会话失败: %v", target.Username, err)

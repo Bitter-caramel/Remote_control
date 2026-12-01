@@ -1,4 +1,4 @@
--- RemoteAssist 协助者端数据库结构（PostgreSQL，schema_version = 5）
+-- RemoteAssist 协助者端数据库结构（PostgreSQL，schema_version = 7）
 -- 由 store.Open 通过 go:embed 内嵌执行；所有建表语句均为幂等（IF NOT EXISTS），
 -- 因此重复启动不会破坏已有数据，后续加表加列也无需版本分支。
 -- 时间统一存 BIGINT（Unix 秒，0 表示「无」），布尔语义的列用 SMALLINT（0/1）：
@@ -23,10 +23,16 @@ CREATE TABLE IF NOT EXISTS users (
     role          INTEGER NOT NULL DEFAULT 1,
     disabled      SMALLINT NOT NULL DEFAULT 0,
     token_version BIGINT  NOT NULL DEFAULT 1,
+    must_change_password SMALLINT NOT NULL DEFAULT 0,
     created_at    BIGINT  NOT NULL,
     updated_at    BIGINT  NOT NULL,
     last_login_at BIGINT  NOT NULL DEFAULT 0
 );
+
+-- 老库补列（v7）：是否必须先改口令。
+-- 1 = 当前口令是初始口令或被管理员重置过，登录后只放行「改口令」，
+-- 改成功才恢复其它接口，避免默认口令长期留在生产环境。
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password SMALLINT NOT NULL DEFAULT 0;
 
 -- 连接过的被控机。
 -- min_role：能看到并操作该机器所需的最低角色（默认 2=普通用户，

@@ -15,6 +15,7 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -173,20 +174,26 @@ func Run() {
 
 // bootstrapAdmin 全新部署（账号表为空）时创建初始管理员。
 // 默认口令固定为 admin123（不再随机），服务端只保存加盐哈希。
+// 初始口令标记为「必须先改」：登录后除改口令外什么都做不了。
 func bootstrapAdmin(st *store.Store, prog *logx.ProgramLog) error {
 	n, err := st.CountUsers()
 	if err != nil {
 		return err
 	}
 	if n > 0 {
-		return nil
+		// 老部署：admin 若还在用初始口令，同样要求先改，避免默认口令长期在线
+		return requireDefaultPasswordChange(st, prog)
 	}
 	password := "admin123"
 	hash, salt, iterations, err := auth.HashPassword(password)
 	if err != nil {
 		return err
 	}
-	if _, err := st.CreateUser("admin", "管理员", hash, salt, iterations, store.RoleAdmin); err != nil {
+	u, err := st.CreateUser("admin", "管理员", hash, salt, iterations, store.RoleAdmin)
+	if err != nil {
+		return err
+	}
+	if err := st.SetMustChangePassword(u.ID, true); err != nil {
 		return err
 	}
 
@@ -195,9 +202,30 @@ func bootstrapAdmin(st *store.Store, prog *logx.ProgramLog) error {
 	fmt.Println(" 首次启动：已创建初始管理员账号")
 	fmt.Println("   账号: admin")
 	fmt.Println("   口令: admin123")
-	fmt.Println(" 默认口令，请登录后立即在【用户管理】中修改。")
+	fmt.Println(" 首次登录必须先修改口令，改完才能使用控制台。")
 	fmt.Println(line)
-	prog.Info("已创建初始管理员账号 admin（默认口令 admin123，请登录后修改）")
+	prog.Info("已创建初始管理员账号 admin（初始口令 admin123，首次登录强制修改）")
+	return nil
+}
+
+// requireDefaultPasswordChange 检查 admin 是否仍在使用初始口令；
+// 是则打上强制改密标记（只改标记，不动口令与已登录会话）。
+func requireDefaultPasswordChange(st *store.Store, prog *logx.ProgramLog) error {
+	acct, err := st.AccountByUsername("admin")
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if acct.MustChangePassword ||
+		!auth.Verify("admin123", acct.Salt, acct.PasswordHash, acct.Iterations) {
+		return nil
+	}
+	if err := st.SetMustChangePassword(acct.ID, true); err != nil {
+		return err
+	}
+	prog.Info("admin 仍在使用初始口令，已要求登录后先修改口令")
 	return nil
 }
 

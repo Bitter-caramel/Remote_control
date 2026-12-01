@@ -2256,7 +2256,8 @@ input[type="checkbox"] {
 
 /* ---------- 登录页 ---------- */
 
-#login {
+#login,
+#chpw {
   position: fixed;
   inset: 0;
   z-index: 30;
@@ -2268,11 +2269,13 @@ input[type="checkbox"] {
     var(--bg-0);
 }
 
-#login[hidden] {
+#login[hidden],
+#chpw[hidden] {
   display: none;
 }
 
-#login-card {
+#login-card,
+#chpw-card {
   width: 328px;
   background: var(--bg-2);
   border: 1px solid var(--line);
@@ -2318,11 +2321,17 @@ input[type="checkbox"] {
   margin: 2px 0 16px;
 }
 
-#login-card .field > span {
+#login-card .field > span,
+#chpw-card .field > span {
   width: 48px;
 }
 
-#login-card .input {
+#chpw-card .field > span {
+  width: 56px;
+}
+
+#login-card .input,
+#chpw-card .input {
   padding: 8px 10px;
 }
 
@@ -2352,7 +2361,8 @@ input[type="checkbox"] {
   text-align: center;
 }
 
-#login-submit {
+#login-submit,
+#chpw-submit {
   margin-top: 12px;
   border: 0;
   border-radius: var(--r-s);
@@ -2366,10 +2376,12 @@ input[type="checkbox"] {
   transition: filter var(--t) var(--ease);
 }
 
-#login-submit:hover {
+#login-submit:hover,
+#chpw-submit:hover {
   filter: brightness(1.08);
 }
-#login-submit:disabled {
+#login-submit:disabled,
+#chpw-submit:disabled {
   opacity: 0.5;
   cursor: default;
 }
