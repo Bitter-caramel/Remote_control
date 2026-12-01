@@ -340,8 +340,9 @@ Remote_control/
 │   ├── 多上下文控制模型重构.md    #   操作上下文模型设计（已实施）
 │   └── bot占用状态与播报面板.md   #   旧「独占控制 + 排队」设计（已被多上下文模型取代）
 │
-├── scripts/                      # ── 一键构建 / 自检脚本（输出统一到 bin/）──
+├── scripts/                      # ── 一键构建 / 自检脚本（产物统一到 bin/，APK 例外）──
 │   ├── init-helper.ps1               # 环境自检 + 自动建库（init-helper.bat 双击版）
+│   ├── build-android-apk.ps1         # android/build/remoteassist-bot.apk（.bat 双击版）
 │   ├── build-helper-windows.bat      # bin/helper.exe
 │   ├── build-helper-linux-amd64.bat  # bin/helper_linux_amd64（纯静态，无需 gcc）
 │   ├── build-helper-dll.bat          # bin/helper.dll（需要 gcc）
@@ -354,7 +355,7 @@ Remote_control/
 ├── Agent/                        # ── 给 AI Agent / 自动化脚本的 CLI 对接指南 ──
 │   └── README.md                 # helper.exe -cli list/exec 的完整契约与安全红线
 │
-├── android/                      # ── Android 被控端（屏幕接管）源码，build.ps1 直接出 APK ──
+├── android/                      # ── Android 被控端（屏幕接管）源码；构建脚本在 scripts/ ──
 │
 ├── helper/                       # ── 操控端（协助者端 / Server）独立 Go module ──
 │   ├── go.mod / go.sum           # module remoteassist-helper
@@ -531,6 +532,7 @@ Windows 下也可以直接双击 `scripts\init-helper.bat`（等价，带 `pause
 |------|------|
 | `scripts/build-helper-windows.bat` | `bin/helper.exe` |
 | `scripts/build-user-windows.bat` | `bin/user.exe` |
+| `scripts/build-android-apk.bat` | `android/build/remoteassist-bot.apk`（需 Android SDK + JDK 17，见第十节） |
 | `scripts/build-helper-linux-amd64.bat` | `bin/helper_linux_amd64`（纯静态，CentOS 等直接可跑） |
 | `scripts/build-user-linux-amd64.bat` | `bin/user_linux_amd64`（纯静态） |
 | `scripts/build-*-dll.bat` | `bin/*.dll`（`-buildmode=c-shared`，需 gcc/mingw） |
@@ -951,7 +953,9 @@ A：说明库存在但表没建（例如连接串指向了一个空库）。直�
 终端、文件、声音等能力暂不提供——收到 `ctx_open` 直接回错误，避免控制台一直等。
 
 - 源码：`android/`（纯 Java，零第三方依赖，自带最小 WebSocket 客户端）
-- 构建：`powershell -ExecutionPolicy Bypass -File android\build.ps1`
+- 构建：双击 `scripts\build-android-apk.bat`，或
+  `powershell -ExecutionPolicy Bypass -File scripts\build-android-apk.ps1`
+  （SDK 位置用环境变量 `ANDROID_SDK_ROOT` 指定，默认 `E:\android-sdk`）
   只用 SDK 的 `aapt2 / d8 / zipalign / apksigner` 与 JDK 的 `javac / keytool`，
   **不需要 Gradle / Android Studio**；产物在 `android/build/remoteassist-bot.apk`
 - 安装：`adb install -r android\build\remoteassist-bot.apk`
