@@ -27,6 +27,8 @@ package webui
 //	见 audit_api.go：/api/audit（审计日志，仅管理员）
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -35,6 +37,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -54,20 +57,111 @@ import (
 //go:embed assets
 var assetsFS embed.FS
 
+// asset 一份内嵌静态资源：原始字节 + 可选预压缩字节。
+// 压缩在启动时做一次（资源已编进 exe，不可能再变），请求路径上零开销。
+type asset struct {
+	data []byte
+	gz   []byte
+}
+
+// gzipMinSize 小于这个体积的文件（图标、favicon 之类）压缩收益抵不上头部开销
+const gzipMinSize = 1024
+
 // serveAssets 内嵌静态资源。
 //
 // 资源编进 exe 后修改时间恒为零，http.FileServer 既不给 Last-Modified 也不给
 // ETag，浏览器每次刷新只能整包重下（xterm.js + app.css 就近 340KB）。
 // 这里用「全部资源内容的哈希」当 ETag：同一次构建内所有文件共用一个版本号，
 // 重新编译后整包失效；配合 no-cache，刷新时走 304，不再重传正文。
+//
+// 另外对文本资源（js/css/html/svg）在启动时预压缩一份 gzip：控制台常经 VPN 或
+// 手机网络访问，原始 xterm.js 近 300KB，压缩后约 1/4。gzip 变体用独立 ETag，
+// 避免代理把两种编码当同一份缓存。
 func serveAssets(fsys fs.FS) http.Handler {
 	stamp := assetStamp(fsys)
-	files := http.FileServer(http.FS(fsys))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"`+stamp+`"`)
-		w.Header().Set("Cache-Control", "no-cache")
-		files.ServeHTTP(w, r)
+	assets := make(map[string]asset, 32)
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		assets[p] = asset{data: data, gz: gzipAsset(p, data)}
+		return nil
 	})
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" || name == "." {
+			name = "index.html"
+		}
+		a, ok := assets[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Vary", "Accept-Encoding")
+		// ServeContent 负责 Content-Type（按扩展名）、Content-Length、HEAD 与 304
+		if a.gz != nil && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("ETag", `"`+stamp+`-gz"`)
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(a.gz))
+			return
+		}
+		h.Set("ETag", `"`+stamp+`"`)
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(a.data))
+	})
+}
+
+// gzipAsset 预压缩文本资源；压完不比原文小（或本来就不是文本）时返回 nil，
+// 请求时回落到原始字节。
+func gzipAsset(name string, data []byte) []byte {
+	if len(data) < gzipMinSize || !compressible(name) {
+		return nil
+	}
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil
+	}
+	if _, err := zw.Write(data); err != nil {
+		return nil
+	}
+	if err := zw.Close(); err != nil || buf.Len() >= len(data) {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// compressible 按扩展名判断是否值得压缩（已经压过的图片/字体不在此列）
+func compressible(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".css", ".html", ".svg", ".json", ".map", ".txt":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip 解析 Accept-Encoding，q=0 视为明确拒绝
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		fields := strings.Split(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
+			continue
+		}
+		for _, p := range fields[1:] {
+			p = strings.TrimSpace(p)
+			if p == "q=0" || p == "q=0.0" || p == "q=0.00" || p == "q=0.000" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // assetStamp 按路径排序后把内嵌资源整体哈希成 16 位十六进制串。

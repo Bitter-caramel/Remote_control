@@ -313,6 +313,8 @@ http://<协助者机器的 IP>:8080/
   界面置顶）两种特殊消息；支持斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`。
   实时消息走 `WS /api/chat/ws`（只推送），发送 / 撤回走 REST，消息可由本人或管理员撤回。
 - **离线可用**：前端（含 xterm.js）全部内嵌在 `helper.exe` 里，不依赖外网 CDN。
+  静态资源在启动时预压缩 gzip（xterm.js 约 290KB → 83KB），按 `Accept-Encoding` 返回，
+  带 ETag，刷新走 304；改前端文件后需重新编译才生效。
 - **扩展方式**：前端功能模块通过 `registerPanel()` 自注册，外壳只读注册表，
   新增功能不需要改外壳（见 `internal/webui/assets/js/`）。底部面板同理，用 `UI.dock.register()` 注册标签页。
 

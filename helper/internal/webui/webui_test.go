@@ -10,6 +10,7 @@ package webui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"database/sql"
 	"encoding/json"
 	"image"
@@ -607,5 +608,88 @@ func TestSecurityHeaders(t *testing.T) {
 		if got == "" || (want != "" && got != want) {
 			t.Fatalf("响应头 %s 期望 %q，实际 %q", name, want, got)
 		}
+	}
+}
+
+// TestAssetGzip 静态资源按 Accept-Encoding 返回预压缩内容，两种编码的 ETag 必须不同
+func TestAssetGzip(t *testing.T) {
+	e := newTestEnv(t)
+	// 关掉 Transport 的透明解压，才能看到真实的 Content-Encoding 与压缩后的字节数
+	c := &http.Client{
+		Transport: &http.Transport{DisableCompression: true},
+		Timeout:   10 * time.Second,
+	}
+
+	get := func(accept string) (*http.Response, []byte, int) {
+		t.Helper()
+		req, err := http.NewRequest("GET", e.base+"/js/api.js", nil)
+		if err != nil {
+			t.Fatalf("构造请求失败: %v", err)
+		}
+		if accept != "" {
+			req.Header.Set("Accept-Encoding", accept)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("请求 api.js 失败: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("api.js 期望 200，实际 %d", resp.StatusCode)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("读取响应体失败: %v", err)
+		}
+		if resp.Header.Get("Content-Encoding") != "gzip" {
+			return resp, raw, len(raw)
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("响应体不是合法 gzip: %v", err)
+		}
+		out, err := io.ReadAll(zr)
+		zr.Close()
+		if err != nil {
+			t.Fatalf("读取解压内容失败: %v", err)
+		}
+		return resp, out, len(raw)
+	}
+
+	gzResp, gzBody, gzSize := get("gzip")
+	if gzResp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("带 Accept-Encoding: gzip 时应返回压缩内容")
+	}
+	plainResp, plainBody, plainSize := get("")
+	if enc := plainResp.Header.Get("Content-Encoding"); enc != "" {
+		t.Fatalf("未协商 gzip 时不应压缩，实际 %q", enc)
+	}
+	if !bytes.Equal(gzBody, plainBody) {
+		t.Fatalf("压缩前后内容应一致")
+	}
+	if !bytes.Contains(plainBody, []byte("window.UI")) {
+		t.Fatalf("api.js 内容异常，未找到 window.UI")
+	}
+	if gzSize <= 0 || gzSize >= plainSize {
+		t.Fatalf("压缩后体积应更小：gz=%d 原始=%d", gzSize, plainSize)
+	}
+	if gzResp.Header.Get("ETag") == plainResp.Header.Get("ETag") {
+		t.Fatalf("两种编码不应共用同一个 ETag")
+	}
+
+	// 浏览器刷新时会带 If-None-Match 重新验证，应走 304 而不是重传
+	req, err := http.NewRequest("GET", e.base+"/js/api.js", nil)
+	if err != nil {
+		t.Fatalf("构造条件请求失败: %v", err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", gzResp.Header.Get("ETag"))
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("条件请求失败: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotModified {
+		t.Fatalf("ETag 命中期望 304，实际 %d", resp.StatusCode)
 	}
 }
