@@ -345,6 +345,8 @@ Remote_control/
 ├── Agent/                        # ── 给 AI Agent / 自动化脚本的 CLI 对接指南 ──
 │   └── README.md                 # helper.exe -cli list/exec 的完整契约与安全红线
 │
+├── android/                      # ── Android 被控端（屏幕接管）源码，build.ps1 直接出 APK ──
+│
 ├── helper/                       # ── 操控端（协助者端 / Server）独立 Go module ──
 │   ├── go.mod / go.sum           # module remoteassist-helper
 │   ├── cmd/helper/main.go        # 薄入口：仅调用 internal/app.Run()
@@ -867,7 +869,33 @@ A：两种情况都跟**角色与机器可见等级**有关：观察者（角色
 
 ---
 
-## 十、许可与免责
+## 十、Android 被控端（屏幕接管）
+
+手机端只做**屏幕接管**：把画面持续推给协助者，并接受对方的点击 / 滑动 / 返回键。
+终端、文件、声音等能力暂不提供——收到 `ctx_open` 直接回错误，避免控制台一直等。
+
+- 源码：`android/`（纯 Java，零第三方依赖，自带最小 WebSocket 客户端）
+- 构建：`powershell -ExecutionPolicy Bypass -File android\build.ps1`
+  只用 SDK 的 `aapt2 / d8 / zipalign / apksigner` 与 JDK 的 `javac / keytool`，
+  **不需要 Gradle / Android Studio**；产物在 `android/build/remoteassist-bot.apk`
+- 安装：`adb install -r android\build\remoteassist-bot.apk`
+- 使用：填「服务器地址」（模拟器访问宿主机用 `10.0.2.2:8080`）→ 点「开始共享屏幕」→
+  同意系统录屏授权后自动注册上线；再到系统设置里打开本应用的无障碍服务，协助者才点得动。
+- 协议与桌面端完全一致（注册 / 心跳 / `rd_start` / `rd_frame` / `rd_input`），
+  helper 侧无需改动。
+
+已知限制：
+
+- 抓屏基于 MediaProjection，镜像的是**默认显示**。MuMu 12 的 Android 15 镜像会把每个应用
+  放到独立虚拟显示上、宿主机窗口跟随该显示，所以在模拟器里抓到的是桌面而非当前应用；
+  真机只有一个显示，不受此影响。
+- 触控走无障碍手势（`dispatchGesture`）：整段手势只能一次性派发，因此「按住拖动」要等抬手
+  才真正生效；`text` 文本输入暂未实现；`key` 只映射 Esc→返回、Home→桌面、Tab→最近任务。
+- Android 14+ 一个 MediaProjection 只能创建一次 VirtualDisplay，因此 `rd_stop` 仅暂停推流。
+
+---
+
+## 十一、许可与免责
 
 本项目为学习研究用途的个人项目，未声明开源许可证。
 
