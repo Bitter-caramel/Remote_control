@@ -43,7 +43,7 @@ Go 程序（两个独立 Go module）组成：
   用浏览器打开 `http://<操控端 IP>:8080/` 即可获得仿桌面 IM 三栏界面的控制台，
   无需安装任何客户端，主区是**真正的终端**（xterm.js）而非聊天式输入框。
 - **登录鉴权 + 三级角色**：控制台需登录，角色分观察者 / 普通用户 / 管理员；
-  每台机器另有可见等级，可按敏感程度限定哪些角色能看到并操作它。账号与审计日志存入本地 SQLite。
+  每台机器另有可见等级，可按敏感程度限定哪些角色能看到并操作它。账号与审计日志存入 PostgreSQL。
 - **多操作上下文（每用户一条操作线）**：每个用户对每台机器拥有**独立操作上下文**
   （数据库树形结构 用户ID--botID--操作上下文，对应被控端一个独立 shell 进程）。
   **非观察者用户可同时操控同一台机器**，各自查看自己的操作上下文、互不干扰；
@@ -53,8 +53,18 @@ Go 程序（两个独立 Go module）组成：
 - **文件传输**：Web 控制台的底部 Dock 控制台内置「文件传输」工具（投放 / 下载，
   32KB 分片流式传输，默认落点被控端工作目录下 `received/`）；
   命令行面板也提供 `put` / `get` 命令，两端共用同一条分片通道。
+- **公共运维聊天室（单频道）**：Web 控制台内置聊天室面板，所有已登录账号可发言（历史落库、
+  按需向上翻页），支持告警（普通用户及以上，可 @ 机器 ID）与公告（仅管理员，界面置顶）；
+  斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`；
+  WebSocket 只做实时推送，发送 / 撤回走 REST，消息可由本人或管理员撤回；
+  断线重连会按消息 ID 自动补齐；历史最多保留最新 5000 条、90 天，由后台定时清理。
+- **聊天室发文件**：选择、粘贴或拖拽即可发送（单文件 ≤ 50MB），文件落在 helper 的 `files/`
+  目录、库里只存消息与元数据；图片（png/jpeg/gif/webp/bmp）可在浏览器直接预览并带一年期
+  浏览器缓存，列表里只加载最长边 360px 的缩略图（jpeg/png/gif 首次访问自动生成并缓存），
+  其它类型强制下载后查看；撤回或历史清理时磁盘文件与缩略图一并删除。
 - **唯一身份识别**：机器首次上线由操控端分配一个 `botID`（如 `B0fe9f554`）并保存到被控端本地
-  `config.json`，之后靠它识别身份，重连后仍是同一台机器。
+  `config.json`，之后靠它识别身份，重连后仍是同一台机器；同时下发一个注册令牌（`token`），
+  之后每次上线都要带上，只有知道 `botID` 无法冒充该机器。
 - **完整操作留痕**：每台机器有专属日志 `botlogs/<botID>.log`，保存完整终端录像（命令 + 回显）。
 - **心跳保活 + 优雅下线**：心跳仅用于探活、不写日志；被控端主动退出时会发送下线通知包。
 
@@ -149,9 +159,10 @@ Go 程序（两个独立 Go module）组成：
   改角色 / 改口令 / 停用会立刻让旧令牌失效。
 - **机器可见等级**：每台机器带一个 `min_role`，只有角色值 ≥ 该等级的账号才能看到并操作它，
   可按机器敏感程度分级（例如把某些机器只留给管理员）。
-- **本地 SQLite 持久化**：账号、机器等级、登录会话、审计日志存入 `logs/helper.db`。
-  选用纯 Go 的 `modernc.org/sqlite`，**不依赖 cgo**，因此 `CGO_ENABLED=0` 的
-  Linux 交叉编译仍然可用。
+- **PostgreSQL 持久化**：账号、机器等级、登录会话、审计日志、操作上下文与聊天室消息存入
+  本机 PostgreSQL（连接串由环境变量 `RA_PG_DSN` 覆盖，默认连本机 5432 的 `remoteassist` 库）。
+  驱动用 `github.com/jackc/pgx/v5`（stdlib，**纯 Go 实现，不依赖 cgo**），因此 `CGO_ENABLED=0` 的
+  Linux 交叉编译仍然可用；建表在 `helper/internal/store/schema.sql`（幂等，启动时自动执行）。
 
 ### 2.3 通信协议（`protocol/message.go`）
 
@@ -256,8 +267,12 @@ Go 程序（两个独立 Go module）组成：
 - 页面前端全部通过 `go:embed` 内嵌进 `helper.exe`（含 xterm.js 5.5 + fit 插件），
   **不依赖外网 CDN**，离线可用；
 - 布局仿桌面版 IM 三栏结构：最左导航栏（功能选择）→ 第二列列表（如在线机器）→ 主区内容；
+  **手机宽度（≤640px）自动改为单列**：导航变底部横向标签栏，第二列变覆盖式抽屉
+  （由底栏固定的「操作」按钮滑出，选完自动收起），主区始终占满整宽，终端不必重新 fit；
 - 「终端」功能主区是一整块 **xterm.js 真终端**，没有聊天式发送框，按键直接透传到远端 shell，
   体验与 DOS 下的 `bot [ID]` 弹窗一致（含 `Ctrl+C`、方向键、Tab 与 ANSI 颜色）；
+  触屏设备（手机 / 平板）在终端下方额外给一条按键条（`Esc` / `Tab` / `Ctrl+C` / `Ctrl+D` / 方向键），
+  软键盘缺的键在那里补，且只在持有输入权时出现；
 - **机器列表显示操作上下文概况**：每台机器下列出各操作上下文的占用者与观看者数量；
   观看他人的上下文需发起申请、经对方同意后接入（观察者只读旁观）；
 - **底部 Dock 控制台**（终端下方可展开 / 收起，仿 VSCode 的 panel）自带标签栏，
@@ -267,6 +282,9 @@ Go 程序（两个独立 Go module）组成：
   「播报」（占用 / 请求 / 释放历史）等；控制台收起再展开时保留各工具的表单状态；
 - **命令历史回放**：每个上下文按「段」落库（`context_segments` / `replay_settings` 表，
   按策略裁剪存储），重连后自动回放恢复画面；管理员可在面板配置回放策略；
+- **审计日志**：登录 / 登出 / 登录失败、账号与角色变更、机器等级与备注、上下文授权、
+  文件投放与下载、远程桌面接入、聊天室告警与公告都会写库；管理员可在「审计」面板
+  按分类与关键字查看最近 500 条（只读，不提供删除入口）；
 - **会话回收**：上下文 shell 与被控端连接解耦，断线不销毁；空闲超过 10 分钟
   （`sessionIdleTTL`）由被控端后台扫描回收，避免 shell 进程泄漏；单机上下文上限 5 个；
 - 前端功能面板通过 `registerPanel()` **自注册**，外壳只读注册表，新增功能不需要改外壳；
@@ -278,11 +296,19 @@ Go 程序（两个独立 Go module）组成：
   `POST /api/ctx/{ctxID}/request`、`POST /api/ctx/requests/{id}/answer`、
   `POST /api/ctx/grants/{id}/revoke`（观看申请 / 授权 / 收回）、
   `POST /api/me/watch-default`（默认观看设置）、`WS /api/term?bot=<ID>&ctx=<ctxID>`（终端桥接）；
+  运维聊天室：`GET /api/chat/messages?before=&after=&limit=&q=`（向上翻页 / 重连补齐 / 关键字搜索）、
+  `GET /api/chat/notice`（最新公告）、`POST /api/chat/send`（发送）、
+  `POST /api/chat/upload`（发送文件，multipart 字段名 `file`）、
+  `GET /api/chat/files/{fileID}`（取文件：图片内联可预览，其它强制下载；加 `?thumb=1` 取 360px 缩略图）、
+  `DELETE /api/chat/messages/{id}`（本人或管理员撤回）、`WS /api/chat/ws`（只推送新消息 / 撤回 / 在线成员）；
   管理员另有 `GET /api/bots/all`、`POST /api/bots/{id}/min-role|note`、
-  `GET|POST|DELETE /api/users*` 等用户与机器管理接口，以及 `GET|POST /api/replay/settings`
+  `GET|POST|DELETE /api/users*` 等用户与机器管理接口，`GET /api/audit?limit=`（审计日志），
+  以及 `GET|POST /api/replay/settings`
   （命令历史回放策略）；文件传输由功能插件注册：`GET|POST /api/bots/{id}/file`（下载 / 投放）；
 - 终端 WebSocket 的 `CheckOrigin` 只放行**同源**来源（无 Origin 的非浏览器客户端放行）；
-  被控端接入的 `/ws` 仍保持宽松（被控端凭 `userID` 自称身份，无鉴权）。
+  被控端接入的 `/ws` 会校验注册令牌（首次上线由服务端下发，见 `config.json` 的 `token`），
+  只知道 `botID` 无法冒充机器；但令牌本身也是明文传输，能被嗅探到，所以只防「猜 ID」不防中间人。
+  令牌丢失或被怀疑泄漏时，管理员可在【机器管理 → 接入令牌】里重置，该机器下次上线会重新绑定。
 
 **本地 IPC 的安全设计（`ipc/server.go`）**
 
@@ -319,6 +345,8 @@ Remote_control/
 ├── Agent/                        # ── 给 AI Agent / 自动化脚本的 CLI 对接指南 ──
 │   └── README.md                 # helper.exe -cli list/exec 的完整契约与安全红线
 │
+├── android/                      # ── Android 被控端（屏幕接管）源码，build.ps1 直接出 APK ──
+│
 ├── helper/                       # ── 操控端（协助者端 / Server）独立 Go module ──
 │   ├── go.mod / go.sum           # module remoteassist-helper
 │   ├── cmd/helper/main.go        # 薄入口：仅调用 internal/app.Run()
@@ -345,14 +373,16 @@ Remote_control/
 │   │   │   └── window_*.go       #     Windows 弹窗实现 / 非 Windows 降级
 │   │   ├── term/                 #   控制台原始模式（UTF-8 代码页、VT 透传、Ctrl+] 脱离键）
 │   │   ├── panel/                #   前台 DOS 命令面板（含内嵌终端降级 + put/get 文件命令）
-│   │   ├── store/                #   本地 SQLite：schema.sql + 账号/机器/会话/审计/上下文/回放查询
+│   │   ├── store/                #   PostgreSQL：schema.sql + 账号/机器/会话/审计/上下文/回放/聊天室查询
 │   │   ├── auth/                 #   登录鉴权：PBKDF2 口令 / HS256 令牌 / 密钥 / 鉴权中间件
 │   │   └── webui/                #   浏览器控制台（后端功能已插件化）
 │   │       ├── server.go         #     HTTP/WS 接口 + go:embed 装配 + 登录与机器/日志接口
 │   │       ├── admin.go          #     管理员接口：用户管理、机器分级
 │   │       ├── context_api.go    #     操作上下文接口（我的上下文、访问申请、授权管理、默认可看）
 │   │       ├── replay_api.go     #     命令历史回放接口（回放策略配置）
+│   │       ├── audit_api.go      #     审计日志查询接口（仅管理员，最近 N 条）
 │   │       ├── events.go         #     播报历史接口（按机器等级过滤）
+│   │       ├── chat.go           #     运维聊天室接口（历史 / 发送 / 撤回 / WS 推送）
 │   │       ├── features.go       #     功能插件空白导入清单（装配 features/ 下各包）
 │   │       ├── feat/             #     功能插件注册表：Deps/Manifest/RegisterFeature/MountAll + HTTP 工具
 │   │       ├── features/         #     功能子包（init 自注册，如 features/file 文件传输）
@@ -368,7 +398,7 @@ Remote_control/
     │   │   ├── main.go           #     Run()：读/建 config、信号处理、自动重连循环
     │   │   └── daemon.go         #     daemon 三入口的薄转接（避免 agent ↔ daemon 成环）
     │   ├── core/                 #   连接与身份
-    │   │   ├── config.go         #     config.json：server_addr / user_id / name
+    │   │   ├── config.go         #     config.json：server_addr / user_id / name / token
     │   │   ├── conn.go           #     Client、Dial、注册、读循环、一次性命令分发
     │   │   └── heartbeat.go      #     周期心跳
     │   ├── term/                 #   多操作上下文 shell（每用户一条操作线）
@@ -392,22 +422,27 @@ Remote_control/
 **运行期自动生成的目录与文件**（均不入库）
 
 ```
-helper 进程的当前工作目录/
+<helper.exe 所在目录>/            ← 可用环境变量 RA_HOME 改到别处
 ├── logs/
 │   ├── program.log               # 程序运行日志（INFO + ERROR）
 │   ├── agent_endpoint.json       # 本地 CLI/Agent 接入点（地址 + 随机令牌），退出时删除
-│   ├── helper.db                 # 本地 SQLite：账号、机器等级、登录会话、审计日志（WAL 模式）
 │   ├── helper.key                # 会话令牌签名密钥（首次启动生成，权限 0600，敏感！）
 │   ├── bots.log                  # 所有连接过的主机：时间 | botID | 名称 | 系统 | 地址 | botlog
 │   └── botlogs/<botID>.log       # 每台机器的专属日志（完整终端录像 + [AGENT] 审计行）
+├── files/<fileID>                # 聊天室上传的文件（文件名即 file_id，仅登录用户可读）
+│   └── <fileID>.thumb.jpg        # 图片缩略图缓存（可随时删除，下次访问重新生成）
 └── （CLI 自动向上/向 bin 目录旁查找 logs/agent_endpoint.json）
 
 user 进程的当前工作目录/
-└── config.json                   # {"server_addr":"...", "user_id":"Bxxxxxxxx", "name":"自定义名称"}
+└── config.json                   # {"server_addr":"...", "user_id":"Bxxxxxxxx", "name":"自定义名称", "token":"..."}
 ```
 
-> 注意：日志目录 `logs/`、`config.json`、Shell 的初始工作目录等**相对路径均以进程的当前工作目录为基准**。
-> 双击运行时工作目录一般等于 exe 所在目录；若通过计划任务 / 服务方式启动，需注意工作目录可能不同。
+> 持久化数据（账号、机器等级、会话、审计、操作上下文、聊天室消息）**不在 `logs/` 下**，
+> 而在 PostgreSQL 里：默认连本机 `5432` 的 `remoteassist` 库，可用环境变量 `RA_PG_DSN` 覆盖。
+
+> 注意：helper 的 `logs/` 与 `files/` 固定按 **exe 所在目录**解析（`RA_HOME` 可覆盖），
+> 与启动时的工作目录无关，避免双击 / 计划任务启动时数据目录不一致。
+> user 端的 `config.json` 仍按进程当前工作目录生成。
 
 ---
 
@@ -420,11 +455,18 @@ user 进程的当前工作目录/
 - **操作系统**：主要面向 **Windows** 与 **Linux**（两端伪终端均为完整实现：
   Windows ConPTY、Linux /dev/ptmx）；macOS 等其它平台也可编译
   （功能降级：管道 shell + 内嵌终端），可用于开发自测。
+- **PostgreSQL（仅操控端）**：账号、机器等级、会话、审计、操作上下文与聊天室消息都存库，
+  启动前数据库必须可连。本机现成的 docker 容器 `ra-pg`（镜像 `postgres:16-alpine`，
+  账号 `ra` / 口令 `ra`、库 `remoteassist`、端口 `5432`、数据卷 `ra_pgdata`）用 `docker start ra-pg`
+  启动即可，**未设置开机自启**，重启电脑后需手动拉起。容器自带 `remoteassist` 库，
+  表不用手工建：建表语句在 `helper/internal/store/schema.sql`，程序启动时幂等执行；
+  若自定义 `RA_PG_DSN` 指向别的库，需要先自行 `CREATE DATABASE`（表仍会自动建）。
 - **网络依赖**（首次编译会自动拉取）：
 
   | 端 | 依赖 | 版本 | 用途 |
   |----|------|------|------|
   | helper | `github.com/gorilla/websocket` | v1.5.3 | WebSocket 长连接 |
+  | helper | `github.com/jackc/pgx/v5` | v5.13.0 | PostgreSQL 驱动（stdlib，纯 Go 无 cgo） |
   | user | `github.com/UserExistsError/conpty` | v0.1.4 | Windows ConPTY 伪终端 |
   | user | `github.com/gorilla/websocket` | v1.5.3 | WebSocket 长连接 |
   | user | `golang.org/x/sys` | v0.8.0 | ConPTY 间接依赖 |
@@ -497,8 +539,9 @@ go test ./... -v
 | 配置项 | 位置 | 默认值 | 说明 |
 |--------|------|--------|------|
 | `ListenAddr` | `helper/internal/app/main.go` 常量 | `":8080"` | 对外监听地址 / 端口；也可用环境变量 `RA_LISTEN`（如 `:18080`）覆盖 |
-| `LogDir` | `helper/internal/app/main.go` 常量 | `"logs"` | 日志目录（相对进程工作目录） |
-| `DBFile` | `helper/internal/app/main.go` 常量 | `"helper.db"` | 本地 SQLite 文件名（放在 `LogDir` 下）：账号、机器等级、会话、审计 |
+| `LogDir` / `FilesDir` | `helper/internal/app/main.go` 常量 | `"logs"` / `"files"` | 日志与聊天室文件目录，均相对 **exe 所在目录**；`RA_HOME` 可改到别处 |
+| `RA_CHAT_FILES_MB` | 环境变量（`helper/internal/webui/chat_limit.go`） | `2048`（2GB） | 聊天室文件目录总容量上限；超出后上传返回 507，需等历史清理或调大 |
+| `RA_PG_DSN` | 环境变量（`helper/internal/store/store.go` 的 `DefaultDSN`） | `postgres://ra:ra@127.0.0.1:5432/remoteassist?sslmode=disable` | PostgreSQL 连接串：账号、机器等级、会话、审计、上下文、聊天室消息；库需预先建好，表由程序启动时创建 |
 | `KeyFile` | `helper/internal/app/main.go` 常量 | `"helper.key"` | 会话令牌签名密钥文件名（放在 `LogDir` 下，权限 `0600`，**敏感勿泄露**） |
 | `HeartbeatInterval` | `helper/protocol/message.go` | `5 * time.Second` | **被控端**发送心跳的间隔 |
 | `HeartbeatPeriod` | `helper/protocol/message.go` | `10 * time.Second` | **操控端**心跳检测周期 |
@@ -509,8 +552,10 @@ go test ./... -v
 **账号与权限（无需改代码，运行时管理）**
 
 - **首次启动**：程序检测到账号表为空，自动创建管理员 `admin`，**默认口令为 `admin123`**
-  （保存在本地 SQLite 中），请登录后立即在「用户管理」面板修改口令；
-  若已删除 `logs/helper.db`，重启后会重新生成初始管理员（会清空已有账号与审计记录）。
+  （保存在 PostgreSQL 的 `users` 表里）。首次登录会强制先改口令，改完才能进入控制台；
+  管理员在「用户管理」面板**新建账号或重置他人口令**后，对方首次登录同样要先改口令。
+  若清空了 `users` 表（`TRUNCATE users CASCADE`）或重建了数据库，重启后会重新创建初始管理员
+  （会清空已有账号与审计记录）。
 - **角色**：1 观察者（只读，能旁观终端但输入被丢弃）、2 普通用户（可操作可见范围内的机器）、
   3 管理员（可在「用户管理」「机器管理」面板里管理账号与机器）。
 - **机器可见等级**：每台机器有一个 `min_role`（默认 2），只有角色值 ≥ 该等级的账号能看到并操作它，
@@ -525,7 +570,8 @@ go test ./... -v
 {
   "server_addr": "10.158.128.48:8080",
   "user_id": "B0fe9f554",
-  "name": "财务室-电脑"
+  "name": "财务室-电脑",
+  "token": "3f9c…（首次上线自动写入，勿手改）"
 }
 ```
 
@@ -534,6 +580,7 @@ go test ./... -v
 | `server_addr` | string | 操控端的 `IP:端口`。局域网填内网 IP，跨公网填公网 IP 或内网穿透地址 |
 | `user_id` | string | 身份标识（与操控端的 `botID` 是同一个东西）。首次上线由操控端分配并写回本地，之后固定不变；为空表示首次上线 |
 | `name` | string | **本机自定义名称**，手动填写即可（不需要程序支持任何设置功能）；协助端的上线提示、`bots` 列表、`-cli list` 均会显示。留空则只显示 botID |
+| `token` | string | **注册令牌**，首次上线由操控端随 `user_id` 一起下发并自动写回，之后每次上线都要带上；删掉会导致接不回原机器（服务端会重新下发，但原 `botID` 下的日志与上下文历史会对不上） |
 
 其他相关常量（需改代码后重新编译）：
 
@@ -569,7 +616,10 @@ cd D:\AAAGitProject\Remote_control\user   ; go build -o ..\bin\user.exe ./cmd/us
 
 出现 `assist> ` 提示符即表示程序已在后台监听 `8080` 端口，同时会打印一行
 「Web 控制台已就绪: http://<本机IP>:8080/」，用浏览器打开即可进入控制台。
-**首次启动**会自动创建初始管理员 `admin`，**默认口令 `admin123`**（见步骤 6）。
+**首次启动**会自动创建初始管理员 `admin`，**默认口令 `admin123`**（首次登录必须先改成新口令，见步骤 6）。
+
+> 启动前请确认 PostgreSQL 可连（本机即 `docker start ra-pg`）。连不上时程序会在启动阶段
+> 直接报错退出并打印脱敏后的连接串；换库请设置环境变量 `RA_PG_DSN`。
 
 **步骤 3｜打通网络（让被控端能连到操控端）**
 
@@ -644,9 +694,10 @@ http://<操控端 IP>:8080/
 主区是一整块真终端。点开某台机器即可直接操作，效果与 DOS 窗口完全一致，
 且**多个人可以同时打开同一台机器**。
 
-首次打开会要求登录：初始管理员账号 `admin`，**默认口令 `admin123`**（首次启动时已写入数据库）。
+首次打开会要求登录：初始管理员账号 `admin`，**默认口令 `admin123`**（首次启动时已写入数据库），
+且首次登录必须先改口令，改完才能进入控制台。
 登录后可进入管理员的「用户管理」「机器管理」面板新增账号、调整权限与机器可见等级，
-并可在「用户管理」中修改 `admin` 自己的口令。不同账号看到的机器列表可能不同
+并可在「设置」中修改 `admin` 自己的口令。不同账号看到的机器列表可能不同
 （取决于机器的可见等级）。
 
 > 浏览器控制台与 DOS 面板是同一套内核的两个入口，看的是同一份终端现场。
@@ -701,16 +752,17 @@ http://<操控端 IP>:8080/
    「专用低权限用户（`net user` / `runas`）+ NTFS 权限（`icacls`）+ 软件限制策略（SRP/AppLocker）
    + 沙箱 / 虚拟机」四层手段限制被控端能做什么。
 5. **传输仍是明文的**：两端通过 **WebSocket 明文**传输命令与回显，**没有 TLS 加密**；
-   被控端接入的 `/ws` 也**不校验身份**（`CheckOrigin` 放行任意来源，被控端凭 `userID` 自称身份）。
+   被控端接入的 `/ws` 会校验首次上线自动下发的注册令牌（`config.json` 的 `token`），
+   只知道机器 ID 无法冒充；但令牌同样明文传输，能被嗅探，只防冒充不防中间人。
    因此**只应在受信任的内网或 VPN / 加密隧道中使用**，切勿在公网无保护地暴露 8080 端口。
 6. **浏览器控制台已启用登录鉴权**：WebUI 的 `/api/*` 需要登录，口令以 PBKDF2-HMAC-SHA256
-   （每账号独立随机盐）哈希后存入本地 `helper.db`，会话用 HS256 签名的 JWT 并以
+   （每账号独立随机盐）哈希后存入 PostgreSQL 的 `users` 表，会话用 HS256 签名的 JWT 并以
    `httpOnly` + `SameSite=Strict` Cookie 下发；权限分观察者 / 普通用户 / 管理员三级，
    机器也有可见等级，改角色 / 改口令 / 停用会立刻让旧令牌失效。
    但**链路没有 TLS**，口令与 Cookie 仍以明文在网络中传输；请在不可信网络中部署时
    用防火墙 / 反向代理把控制台限制在可信来源，或改用 SSH 隧道等加密通道访问。
-   另注意 `logs/helper.key`（令牌签名密钥）与 `logs/helper.db` 属敏感文件，已加入 `.gitignore`，
-   请勿泄露或提交到版本库。
+   另注意 `logs/helper.key`（令牌签名密钥，已加入 `.gitignore`）与数据库连接串 `RA_PG_DSN`
+   里的账号口令同属敏感信息，请勿泄露或提交到版本库。
 7. **及时终止**：协助结束后立即关闭 `user.exe`（任务管理器结束进程），不要长期后台常驻。
 8. **审查与留痕**：操控端会完整记录所有命令与回显（`botlogs/<botID>.log`）。
    被控方有权要求操控方提供操作日志，或要求其在协助结束后清除相关日志。
@@ -778,8 +830,10 @@ A：① 确认访问的是**操控端机器的 IP** 而不是 `127.0.0.1`（除�
 
 **Q11：浏览器控制台需要登录吗？初始口令是什么？**
 A：**需要登录**。首次启动会自动创建管理员 `admin`，**默认口令为 `admin123`**；
-登录后可在「用户管理」面板新增账号、改口令、调整角色，也可修改 `admin` 自己的口令。
-若删除了 `logs/helper.db`，重启后重新生成初始管理员（会清空已有账号与审计记录）。
+首次登录必须先改口令，改完才能进控制台。
+登录后可在「用户管理」面板新增账号、改角色，也可在「设置」里修改自己的口令。
+若清空了 `users` 表（`TRUNCATE users CASCADE`）或重建了数据库，重启后会重新创建初始管理员
+（会清空已有账号与审计记录）。
 控制台目前已启用鉴权但**仍不做 TLS**，请只在可信网络内使用。
 
 **Q12：登录后打字没反应 / 看不到某台机器？**
@@ -796,22 +850,52 @@ A：两种情况都跟**角色与机器可见等级**有关：观察者（角色
 - `helper/go.mod` 中 `gorilla/websocket` 被标记为 `// indirect`，属 Go 工具链的标注细节，
   不影响编译与运行。
 - 项目当前**未包含开源许可证文件（LICENSE）**。若需对外分发或开源，请自行补充合适的许可证。
-- 本项目**未实现传输加密**（无 TLS）；被控端接入的 `/ws` 也**不做身份认证**，
+- 本项目**未实现传输加密**（无 TLS）；被控端接入的 `/ws` 会校验首次上线自动下发的注册令牌
+  （见「八、配置」的 `token`），但令牌本身也是明文传输，只防「猜 ID 冒充」、不防嗅探，
   仅适合学习与受信任网络内的实验，请勿直接用于生产环境。
 - **浏览器控制台（WebUI）已支持登录鉴权与三级角色**（观察者 / 普通用户 / 管理员），
-  账号、机器等级、会话与审计日志存入本地 SQLite（`logs/helper.db`）；
+  账号、机器等级、会话、审计与聊天室消息存入 PostgreSQL（连接串 `RA_PG_DSN`，默认本机
+  5432 的 `remoteassist` 库）；
   但**仍不做 TLS**，与 `/ws` 共用一个明文端口，口令与 Cookie 在网络上明文传输。
 - 会话令牌用自实现的 HS256 JWT 签名，签名密钥存于 `logs/helper.key`（权限 `0600`）；
-  该文件与 `helper.db` 均为敏感文件，已加入 `.gitignore`，请勿泄露或提交到版本库。
+  该文件与数据库连接串里的账号口令均为敏感信息，请勿泄露或提交到版本库。
 - WebUI 前端（含 xterm.js）通过 `go:embed` 内嵌进 `helper.exe`，
   **新增/修改前端文件后必须重新编译**才会生效，不存在「改完刷新页面即可」的运行时加载。
+  静态资源在启动时预压缩 gzip（xterm.js 约 290KB → 83KB，app.css 49KB → 15KB），
+  按 `Accept-Encoding` 返回；带 ETag 与 `Vary`，浏览器刷新走 304 不重传正文。
 - 同一台机器支持**多用户同时操作**（多个 DOS 窗口 / 多个浏览器页面）：非观察者各自拥有独立的
   操作上下文（独立 shell / 独立 cwd），输入互不干扰；观看 / 接续他人上下文需申请获同意；
   观察者只读旁观。
 
 ---
 
-## 十、许可与免责
+## 十、Android 被控端（屏幕接管）
+
+手机端只做**屏幕接管**：把画面持续推给协助者，并接受对方的点击 / 滑动 / 返回键。
+终端、文件、声音等能力暂不提供——收到 `ctx_open` 直接回错误，避免控制台一直等。
+
+- 源码：`android/`（纯 Java，零第三方依赖，自带最小 WebSocket 客户端）
+- 构建：`powershell -ExecutionPolicy Bypass -File android\build.ps1`
+  只用 SDK 的 `aapt2 / d8 / zipalign / apksigner` 与 JDK 的 `javac / keytool`，
+  **不需要 Gradle / Android Studio**；产物在 `android/build/remoteassist-bot.apk`
+- 安装：`adb install -r android\build\remoteassist-bot.apk`
+- 使用：填「服务器地址」（模拟器访问宿主机用 `10.0.2.2:8080`）→ 点「开始共享屏幕」→
+  同意系统录屏授权后自动注册上线；再到系统设置里打开本应用的无障碍服务，协助者才点得动。
+- 协议与桌面端完全一致（注册 / 心跳 / `rd_start` / `rd_frame` / `rd_input`），
+  helper 侧无需改动。
+
+已知限制：
+
+- 抓屏基于 MediaProjection，镜像的是**默认显示**。MuMu 12 的 Android 15 镜像会把每个应用
+  放到独立虚拟显示上、宿主机窗口跟随该显示，所以在模拟器里抓到的是桌面而非当前应用；
+  真机只有一个显示，不受此影响。
+- 触控走无障碍手势（`dispatchGesture`）：整段手势只能一次性派发，因此「按住拖动」要等抬手
+  才真正生效；`text` 文本输入暂未实现；`key` 只映射 Esc→返回、Home→桌面、Tab→最近任务。
+- Android 14+ 一个 MediaProjection 只能创建一次 VirtualDisplay，因此 `rd_stop` 仅暂停推流。
+
+---
+
+## 十一、许可与免责
 
 本项目为学习研究用途的个人项目，未声明开源许可证。
 

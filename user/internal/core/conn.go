@@ -7,6 +7,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"remoteassist-user/internal/desktop"
 	"remoteassist-user/internal/exec"
 	"remoteassist-user/internal/sys"
 	"remoteassist-user/internal/term"
@@ -19,6 +20,7 @@ type Client struct {
 	Conn     *websocket.Conn
 	wmu      sync.Mutex           // 保护 Conn 的并发写（终端输出、心跳协程）
 	Sessions *term.SessionManager // 进程级多操作上下文（跨重连保活，由 agent 注入）
+	Desktop  *desktop.Manager     // 远程桌面：抓屏 / 声音 / 键鼠注入
 
 	// 文件传输会话：进程级，仅在 ReadLoop 单协程内访问（见 file.go）
 	filePuts map[string]*putSession
@@ -30,6 +32,7 @@ func NewClient(cfg *Config, conn *websocket.Conn) *Client {
 	return &Client{
 		cfg:      cfg,
 		Conn:     conn,
+		Desktop:  desktop.NewManager(),
 		filePuts: make(map[string]*putSession),
 		fileGets: make(map[string]*getSession),
 	}
@@ -52,27 +55,35 @@ func (c *Client) Send(msg *protocol.Message) error {
 	return c.Conn.WriteJSON(msg)
 }
 
-// Register 发起注册：把 config 里的 userID 写入请求（首次为空），
-// 服务端返回确认/分配的 userID。
-func (c *Client) Register() (string, error) {
+// Register 发起注册：把 config 里的 userID 与注册令牌写入请求（首次都为空），
+// 服务端返回确认/分配的 userID，以及首次上线时下发的令牌。
+func (c *Client) Register() (uid, token string, err error) {
 	if err := c.Send(&protocol.Message{
 		Type:   protocol.TypeRegister,
 		UserID: c.cfg.UserID,
+		Token:  c.cfg.Token,
 		OS:     sys.DetectOS(),
 		Name:   c.cfg.Name,
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.Conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var ack protocol.Message
 	if err := c.Conn.ReadJSON(&ack); err != nil {
-		return "", err
+		return "", "", err
 	}
 	c.Conn.SetReadDeadline(time.Time{})
-	if ack.Type != protocol.TypeRegisterAck || ack.UserID == "" {
-		return "", errors.New("注册响应异常")
+	if ack.Type != protocol.TypeRegisterAck {
+		return "", "", errors.New("注册响应异常")
 	}
-	return ack.UserID, nil
+	// 服务端明确拒绝（令牌不匹配等）：把原因原样交给上层打印，别报"响应异常"
+	if ack.Err != "" {
+		return "", "", errors.New(ack.Err)
+	}
+	if ack.UserID == "" {
+		return "", "", errors.New("注册响应异常")
+	}
+	return ack.UserID, ack.Token, nil
 }
 
 // ReadLoop 阻塞式读循环：把协助者的消息按 CtxID 分发到对应操作上下文的 shell，
@@ -112,6 +123,23 @@ func (c *Client) ReadLoop() {
 			c.handleFilePut(msg)
 		case protocol.TypeFileGet:
 			c.handleFileGet(msg)
+		case protocol.TypeRDStart:
+			// 远程桌面：开始/重配抓屏。抓屏与声音都在独立协程里跑，
+			// 不阻塞本读循环，终端与文件传输不受影响。
+			c.Desktop.Start(c, desktop.Options{
+				Width:   msg.RDWidth,
+				FPS:     msg.RDFPS,
+				Quality: msg.RDQuality,
+				Monitor: msg.RDMonitor,
+			})
+		case protocol.TypeRDStop:
+			c.Desktop.Stop()
+		case protocol.TypeRDAudioStart:
+			c.Desktop.StartAudio(c)
+		case protocol.TypeRDAudioStop:
+			c.Desktop.StopAudio()
+		case protocol.TypeRDInput:
+			c.Desktop.Input(msg.RDInput)
 		}
 	}
 }

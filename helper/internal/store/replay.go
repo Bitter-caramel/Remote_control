@@ -76,7 +76,7 @@ func (s *Store) SaveReplaySettings(in ReplaySettings) (ReplaySettings, error) {
 		return ReplaySettings{}, err
 	}
 	_, err = s.db.Exec(`INSERT INTO replay_settings (id, mode, max_count, max_days, updated_at)
-		VALUES (1, ?, ?, ?, ?)
+		VALUES (1, $1, $2, $3, $4)
 		ON CONFLICT(id) DO UPDATE SET
 			mode = excluded.mode, max_count = excluded.max_count,
 			max_days = excluded.max_days, updated_at = excluded.updated_at`,
@@ -100,7 +100,7 @@ func (s *Store) AppendSegment(ctxID string, seq int, cwd string, data []byte) er
 		data = data[len(data)-SegmentLimit:]
 	}
 	if _, err := s.db.Exec(`INSERT INTO context_segments (context_id, seq, cwd, data, at)
-		VALUES (?, ?, ?, ?, ?)`, ctxID, seq, cwd, data, toTS(time.Now())); err != nil {
+		VALUES ($1, $2, $3, $4, $5)`, ctxID, seq, cwd, data, toTS(time.Now())); err != nil {
 		return err
 	}
 	cur, err := s.ReplaySettings()
@@ -117,7 +117,7 @@ func (s *Store) RecentSegments(ctxID string, maxBytes int) ([][]byte, error) {
 		return nil, nil
 	}
 	rows, err := s.db.Query(`SELECT data FROM context_segments
-		WHERE context_id = ? ORDER BY seq DESC, id DESC LIMIT ?`, ctxID, recentQueryLimit)
+		WHERE context_id = $1 ORDER BY seq DESC, id DESC LIMIT $2`, ctxID, recentQueryLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (s *Store) RecentSegments(ctxID string, maxBytes int) ([][]byte, error) {
 func (s *Store) LastSeq(ctxID string) int {
 	var seq int
 	if err := s.db.QueryRow(
-		`SELECT COALESCE(MAX(seq), 0) FROM context_segments WHERE context_id = ?`,
+		`SELECT COALESCE(MAX(seq), 0) FROM context_segments WHERE context_id = $1`,
 		ctxID).Scan(&seq); err != nil {
 		return 0
 	}
@@ -180,7 +180,7 @@ func (s *Store) LastSeq(ctxID string) int {
 // ReplayStats 统计回放数据现状（段数 / 占用字节 / 上下文数）
 func (s *Store) ReplayStats() (ReplayStats, error) {
 	var st ReplayStats
-	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(data)), 0),
+	err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(data))::bigint, 0),
 		COUNT(DISTINCT context_id) FROM context_segments`).
 		Scan(&st.Segments, &st.Bytes, &st.Contexts)
 	return st, err
@@ -223,7 +223,7 @@ func validateReplay(in ReplaySettings) (ReplaySettings, error) {
 func (s *Store) enforceReplayAll(cfg ReplaySettings) error {
 	if cfg.Mode == ReplayByDays {
 		cut := toTS(time.Now().AddDate(0, 0, -cfg.MaxDays))
-		_, err := s.db.Exec(`DELETE FROM context_segments WHERE at < ?`, cut)
+		_, err := s.db.Exec(`DELETE FROM context_segments WHERE at < $1`, cut)
 		return err
 	}
 	rows, err := s.db.Query(`SELECT DISTINCT context_id FROM context_segments`)
@@ -256,14 +256,16 @@ func (s *Store) enforceReplayAll(cfg ReplaySettings) error {
 func (s *Store) enforceReplayCtx(ctxID string, cfg ReplaySettings) error {
 	if cfg.Mode == ReplayByDays {
 		cut := toTS(time.Now().AddDate(0, 0, -cfg.MaxDays))
-		_, err := s.db.Exec(`DELETE FROM context_segments WHERE context_id = ? AND at < ?`,
+		_, err := s.db.Exec(`DELETE FROM context_segments WHERE context_id = $1 AND at < $2`,
 			ctxID, cut)
 		return err
 	}
-	// count：保留最新的 max_count 段（seq 可能因 bot 重启回到过小值，故并列 id）
-	_, err := s.db.Exec(`DELETE FROM context_segments WHERE id IN (
-			SELECT id FROM context_segments WHERE context_id = ?
-			ORDER BY seq DESC, id DESC LIMIT -1 OFFSET ?)`,
+	// count：保留最新的 max_count 段（seq 可能因 bot 重启回到过小值，故并列 id）。
+	// PG 没有 SQLite 的 LIMIT -1，改成「删掉不在最近 N 段里的行」。
+	_, err := s.db.Exec(`DELETE FROM context_segments
+		WHERE context_id = $1 AND id NOT IN (
+			SELECT id FROM context_segments WHERE context_id = $1
+			ORDER BY seq DESC, id DESC LIMIT $2)`,
 		ctxID, cfg.MaxCount)
 	return err
 }

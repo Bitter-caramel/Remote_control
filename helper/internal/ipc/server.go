@@ -56,7 +56,13 @@ func NewServer(m *core.Manager, logDir string) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/attach", a.handle(upgrader))
 	mux.HandleFunc("/cli", a.handleCLI(upgrader))
-	a.srv = &http.Server{Handler: mux}
+	// 超时：只服务本机两个端点，慢速请求没有存在的理由；
+	// 少一个 ReadHeaderTimeout 就等于给「挂住连接」留了后门。
+	a.srv = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	go a.srv.Serve(ln)
 
 	// 把本机接入点（地址+令牌）落盘，供 helper.exe -cli 自动发现

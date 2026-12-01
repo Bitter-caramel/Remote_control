@@ -73,6 +73,13 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 初始口令由管理员设定（或服务端生成），管理员是知道它的：
+	// 与重置口令一样要求本人首次登录先改掉，避免「账号密码是管理员给的」长期存在。
+	if err := s.st.SetMustChangePassword(u.ID, true); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	u.MustChangePassword = true
 	s.audit(me, r, store.ActionUserCreate, u.Username, "角色="+store.RoleName(u.Role))
 	s.prog.Info("账号 %s 新建账号 %s（%s）", me.Username, u.Username, store.RoleName(u.Role))
 	writeJSON(w, map[string]any{"user": u, "password": generated})
@@ -146,6 +153,12 @@ func (s *Server) handleUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.st.SetUserPassword(id, hash, salt, iterations); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// 管理员重置的口令（尤其是随机生成的那个）本人必须再改一次，
+	// 否则重置口令会长期留在双方的聊天记录里。
+	if err := s.st.SetMustChangePassword(id, true); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -307,6 +320,26 @@ func (s *Server) handleBotNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(me, r, store.ActionBotNote, botID, "备注="+in.Note)
+	writeJSON(w, map[string]string{"status": "ok"})
+}
+
+// handleBotTokenReset POST /api/bots/{id}/token-reset
+//
+// 清空机器注册令牌：那台机器下次上线会重新绑定并保存新令牌。
+// 用于 config.json 丢失、令牌泄漏或怀疑有人冒用该 botID 的场景。
+func (s *Server) handleBotTokenReset(w http.ResponseWriter, r *http.Request) {
+	me, _ := auth.FromContext(r.Context())
+	botID := r.PathValue("id")
+	if err := s.st.ClearBotToken(botID); err != nil {
+		s.botErr(w, botID, err)
+		return
+	}
+	// 已建立的连接是之前凭旧令牌认证的，一并断开，让新令牌立刻生效
+	if b := s.m.Get(botID); b != nil {
+		s.m.Remove(botID, "管理员重置了接入令牌")
+	}
+	s.audit(me, r, store.ActionBotTokenReset, botID, "清空注册令牌")
+	s.prog.Info("账号 %s 重置了机器 %s 的注册令牌", me.Username, botID)
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 

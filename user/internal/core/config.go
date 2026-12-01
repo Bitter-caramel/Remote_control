@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 )
 
@@ -11,6 +13,7 @@ type Config struct {
 	ServerAddr string `json:"server_addr"` // 协助者服务器的 IP 和端口（提前写入）
 	UserID     string `json:"user_id"`     // 首次上线后由服务端分配并保存
 	Name       string `json:"name"`        // 本机自定义名称，可自行填写（如"财务室-电脑"）；留空则协助端只显示 botID
+	Token      string `json:"token"`       // 首次上线由服务端下发的注册令牌；丢失后需重新安装才能接回原机器
 }
 
 // defaultServerAddr 协助者服务器的地址，发布前提前写入。
@@ -34,9 +37,12 @@ func LoadConfig() (*Config, error) {
 		}
 		return cfg, nil
 	}
+	// 记事本另存为 UTF-8 会带 BOM，json 包不认，先剥掉再说
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("config.json 格式不对（%v）：请检查是否漏了引号或逗号，"+
+			"不确定就把 user_id/token 之外的内容按默认值填回", err)
 	}
 	if cfg.ServerAddr == "" {
 		cfg.ServerAddr = defaultServerAddr

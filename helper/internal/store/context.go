@@ -102,7 +102,7 @@ func (s *Store) CreateOrGetContext(botID string, ownerID int64) (*Context, error
 	now := toTS(time.Now())
 	_, err := s.db.Exec(`INSERT INTO contexts
 		(id, bot_id, owner_id, title, cwd, created_at, updated_at, last_active_at)
-		VALUES (?, ?, ?, '', '', ?, ?, ?)
+		VALUES ($1, $2, $3, '', '', $4, $5, $6)
 		ON CONFLICT(id) DO UPDATE SET last_active_at = excluded.last_active_at`,
 		id, botID, ownerID, now, now, now)
 	if err != nil {
@@ -113,17 +113,17 @@ func (s *Store) CreateOrGetContext(botID string, ownerID int64) (*Context, error
 
 // GetContext 按 ID 查询上下文
 func (s *Store) GetContext(id string) (*Context, error) {
-	return scanContext(s.db.QueryRow(contextCols+` WHERE c.id = ?`, id))
+	return scanContext(s.db.QueryRow(contextCols+` WHERE c.id = $1`, id))
 }
 
 // ListContextsForBot 某台 bot 上的全部上下文（不论归属）
 func (s *Store) ListContextsForBot(botID string) ([]Context, error) {
-	return s.queryContexts(contextCols+` WHERE c.bot_id = ? ORDER BY c.created_at ASC`, botID)
+	return s.queryContexts(contextCols+` WHERE c.bot_id = $1 ORDER BY c.created_at ASC`, botID)
 }
 
 // ListMyContexts 我拥有的全部上下文（跨 bot）
 func (s *Store) ListMyContexts(ownerID int64) ([]Context, error) {
-	return s.queryContexts(contextCols+` WHERE c.owner_id = ? ORDER BY c.last_active_at DESC`, ownerID)
+	return s.queryContexts(contextCols+` WHERE c.owner_id = $1 ORDER BY c.last_active_at DESC`, ownerID)
 }
 
 // AccessibleContexts 我在某台 bot 上能看到的上下文：
@@ -167,7 +167,7 @@ func (s *Store) UpdateCwd(ctxID, cwd string) error {
 	}
 	now := toTS(time.Now())
 	return s.execAffecting(
-		`UPDATE contexts SET cwd = ?, updated_at = ?, last_active_at = ? WHERE id = ?`,
+		`UPDATE contexts SET cwd = $1, updated_at = $2, last_active_at = $3 WHERE id = $4`,
 		cwd, now, now, ctxID)
 }
 
@@ -189,10 +189,10 @@ func (s *Store) CreateRequest(ctxID string, requesterID int64, mode string) (*Co
 	// 这样「先申请观看、再申请接续」能正确升级，而不是被旧申请静默顶替。
 	var existing int64
 	err = s.db.QueryRow(`SELECT id FROM context_requests
-		WHERE context_id = ? AND requester_id = ? AND state = 'pending'`,
+		WHERE context_id = $1 AND requester_id = $2 AND state = 'pending'`,
 		ctxID, requesterID).Scan(&existing)
 	if err == nil {
-		if _, err := s.db.Exec(`UPDATE context_requests SET mode = ? WHERE id = ?`,
+		if _, err := s.db.Exec(`UPDATE context_requests SET mode = $1 WHERE id = $2`,
 			mode, existing); err != nil {
 			return nil, err
 		}
@@ -202,13 +202,11 @@ func (s *Store) CreateRequest(ctxID string, requesterID int64, mode string) (*Co
 		return nil, err
 	}
 
-	res, err := s.db.Exec(`INSERT INTO context_requests
+	var id int64
+	err = s.db.QueryRow(`INSERT INTO context_requests
 		(context_id, requester_id, mode, state, created_at, answered_at)
-		VALUES (?, ?, ?, 'pending', ?, 0)`, ctxID, requesterID, mode, toTS(time.Now()))
-	if err != nil {
-		return nil, err
-	}
-	id, err := res.LastInsertId()
+		VALUES ($1, $2, $3, 'pending', $4, 0)
+		RETURNING id`, ctxID, requesterID, mode, toTS(time.Now())).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +220,7 @@ func (s *Store) RequestByID(id int64) (*ContextRequest, error) {
 		FROM context_requests r
 		JOIN contexts c ON c.id = r.context_id
 		LEFT JOIN users u ON u.id = r.requester_id
-		WHERE r.id = ?`, id)
+		WHERE r.id = $1`, id)
 	var (
 		r      ContextRequest
 		ca, aa int64
@@ -246,7 +244,7 @@ func (s *Store) ListPendingRequests(ownerID int64) ([]ContextRequest, error) {
 		FROM context_requests r
 		JOIN contexts c ON c.id = r.context_id
 		LEFT JOIN users u ON u.id = r.requester_id
-		WHERE c.owner_id = ? AND r.state = 'pending'
+		WHERE c.owner_id = $1 AND r.state = 'pending'
 		ORDER BY r.created_at ASC`, ownerID)
 	if err != nil {
 		return nil, err
@@ -294,13 +292,13 @@ func (s *Store) AnswerRequest(reqID int64, accept bool) (*ContextRequest, error)
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(`UPDATE context_requests SET state = ?, answered_at = ? WHERE id = ?`,
+	if _, err := tx.Exec(`UPDATE context_requests SET state = $1, answered_at = $2 WHERE id = $3`,
 		state, now, reqID); err != nil {
 		return nil, err
 	}
 	if accept {
 		if _, err := tx.Exec(`INSERT INTO context_grants
-			(context_id, grantee_id, mode, granted_at) VALUES (?, ?, ?, ?)
+			(context_id, grantee_id, mode, granted_at) VALUES ($1, $2, $3, $4)
 			ON CONFLICT(context_id, grantee_id) DO UPDATE SET
 				mode = excluded.mode, granted_at = excluded.granted_at`,
 			req.ContextID, req.RequesterID, req.Mode, now); err != nil {
@@ -322,7 +320,7 @@ func (s *Store) GrantAccess(ctxID string, granteeID int64, mode string) error {
 		return errors.New("非法的授权模式")
 	}
 	_, err := s.db.Exec(`INSERT INTO context_grants
-		(context_id, grantee_id, mode, granted_at) VALUES (?, ?, ?, ?)
+		(context_id, grantee_id, mode, granted_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT(context_id, grantee_id) DO UPDATE SET
 			mode = excluded.mode, granted_at = excluded.granted_at`,
 		ctxID, granteeID, mode, toTS(time.Now()))
@@ -336,7 +334,7 @@ func (s *Store) ListGrants(ownerID int64) ([]ContextGrant, error) {
 		FROM context_grants g
 		JOIN contexts c ON c.id = g.context_id
 		LEFT JOIN users u ON u.id = g.grantee_id
-		WHERE c.owner_id = ?
+		WHERE c.owner_id = $1
 		ORDER BY g.granted_at DESC`, ownerID)
 	if err != nil {
 		return nil, err
@@ -366,7 +364,7 @@ func (s *Store) GrantByID(id int64) (*ContextGrant, error) {
 		FROM context_grants g
 		JOIN contexts c ON c.id = g.context_id
 		LEFT JOIN users u ON u.id = g.grantee_id
-		WHERE g.id = ?`, id)
+		WHERE g.id = $1`, id)
 	var (
 		g  ContextGrant
 		at int64
@@ -387,7 +385,7 @@ func (s *Store) GrantByID(id int64) (*ContextGrant, error) {
 func (s *Store) GrantMode(ctxID string, granteeID int64) string {
 	var mode string
 	err := s.db.QueryRow(`SELECT mode FROM context_grants
-		WHERE context_id = ? AND grantee_id = ?`, ctxID, granteeID).Scan(&mode)
+		WHERE context_id = $1 AND grantee_id = $2`, ctxID, granteeID).Scan(&mode)
 	if err != nil {
 		return ""
 	}
@@ -397,12 +395,12 @@ func (s *Store) GrantMode(ctxID string, granteeID int64) string {
 // RevokeGrant 收回授权；调用方需同时断开该用户的订阅并把输入锁收回 owner
 func (s *Store) RevokeGrant(ctxID string, granteeID int64) error {
 	return s.execAffecting(`DELETE FROM context_grants
-		WHERE context_id = ? AND grantee_id = ?`, ctxID, granteeID)
+		WHERE context_id = $1 AND grantee_id = $2`, ctxID, granteeID)
 }
 
 // SetWatchDefault 设置用户级「默认可看」开关
 func (s *Store) SetWatchDefault(userID int64, on bool) error {
-	_, err := s.db.Exec(`INSERT INTO user_prefs (user_id, watch_default) VALUES (?, ?)
+	_, err := s.db.Exec(`INSERT INTO user_prefs (user_id, watch_default) VALUES ($1, $2)
 		ON CONFLICT(user_id) DO UPDATE SET watch_default = excluded.watch_default`,
 		userID, boolToInt(on))
 	return err
@@ -412,7 +410,7 @@ func (s *Store) SetWatchDefault(userID int64, on bool) error {
 func (s *Store) WatchDefault(userID int64) bool {
 	var v int
 	if err := s.db.QueryRow(
-		`SELECT watch_default FROM user_prefs WHERE user_id = ?`, userID).Scan(&v); err != nil {
+		`SELECT watch_default FROM user_prefs WHERE user_id = $1`, userID).Scan(&v); err != nil {
 		return false
 	}
 	return v != 0

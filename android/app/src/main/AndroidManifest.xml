@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  远程协助 · Android 被控端（MVP）
+  只做屏幕接管：把屏幕画面编码成 JPEG 推给 helper，并接受对方的触控/按键注入。
+  终端、文件、声音等能力暂不提供（收到 ctx_open 直接回错误）。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.remoteassist.bot">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 抓屏与长连接都在这个前台服务里，退出界面也不会中断 -->
+        <service
+            android:name=".ScreenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- 触控注入：用无障碍手势 API，无需 root。
+             exported 必须为 true：系统要从 system_server 绑定它（BIND_ACCESSIBILITY_SERVICE 仍能挡住第三方）。 -->
+        <service
+            android:name=".Touch"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+    </application>
+</manifest>

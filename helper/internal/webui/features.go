@@ -10,5 +10,6 @@ package webui
 // 注册进注册表；webui.Register 在启动时统一挂载。完整步骤见
 // doc/新增控制台功能插件.md。
 import (
+	_ "remoteassist-helper/internal/webui/features/desktop"
 	_ "remoteassist-helper/internal/webui/features/file"
 )

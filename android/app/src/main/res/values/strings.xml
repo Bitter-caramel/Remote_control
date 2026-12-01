@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">远程协助</string>
+    <string name="accessibility_desc">接收协助者的触控操作。仅在开启屏幕共享时使用，不读取屏幕内容与窗口信息。</string>
+</resources>

@@ -10,18 +10,6 @@
 
   var UI = window.UI;
 
-  /* 字节数转可读文本 */
-  function fmtBytes(n) {
-    if (!n) return "0 B";
-    var units = ["B", "KB", "MB", "GB"];
-    var i = 0;
-    while (n >= 1024 && i < units.length - 1) {
-      n = n / 1024;
-      i++;
-    }
-    return (i === 0 ? n : n.toFixed(1)) + " " + units[i];
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -51,7 +39,7 @@
     function renderForm() {
       body.textContent = "";
       if (!view) {
-        body.append(UI.el("div", "placeholder", "读取中…"));
+        body.append(UI.el("div", "empty-state", "读取中…"));
         return;
       }
 
@@ -135,7 +123,7 @@
     function statsSection(v) {
       var sec = UI.section("回放数据现状");
       sec.append(UI.el("div", "kv", "已存段落：" + v.stats.segments + " 段"));
-      sec.append(UI.el("div", "kv", "占用空间：" + fmtBytes(v.stats.bytes)));
+      sec.append(UI.el("div", "kv", "占用空间：" + UI.fmt.size(v.stats.bytes)));
       sec.append(UI.el("div", "kv", "涉及上下文：" + v.stats.contexts + " 条"));
       return sec;
     }
@@ -153,7 +141,7 @@
         sideBody.append(UI.el("div", "row-sub", "每条上下文最多 " + view.max_count + " 段"));
       }
       sideBody.append(UI.el("div", "row-sub",
-        "现存 " + view.stats.segments + " 段 · " + fmtBytes(view.stats.bytes)));
+        "现存 " + view.stats.segments + " 段 · " + UI.fmt.size(view.stats.bytes)));
     }
 
     async function load() {
@@ -177,8 +165,8 @@
 
   UI.registerPanel({
     id: "replay",
-    name: "命令历史回放",
-    icon: "⟲",
+    name: "回放",
+    icon: "replay",
     order: 50,
     minRole: 3,
     mount: mount,

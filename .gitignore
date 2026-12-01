@@ -13,28 +13,46 @@ bin/
 *.dylib
 *.a
 *.o
+*.test
 # 交叉编译生成（Linux 无扩展名可执行文件，如 helper_linux_amd64）
 *_linux_amd64
 *_linux_arm64
+# 覆盖/性能测试产物
+*.out
+coverage.*
 
-# ---------- 2. 日志：不上传 ----------
+# ---------- 2. 日志与运行期数据：不上传 ----------
 # 含 program.log / bots.log / botlogs/<botID>.log 等终端录像，属运行期本地数据
 *.log
 logs/
+# 聊天室上传的文件（文件名即 file_id），属运行期数据，可能很大且涉及隐私
+files/
 # 本地 CLI/Agent 接入点文件（含随机令牌），无论出现在哪都不入库
 **/agent_endpoint.json
+# 旧版 SQLite 数据库（v4 起改用 PostgreSQL，文件仅可能是历史残留）
+*.db
+*.db-wal
+*.db-shm
 
 # ---------- 3. 本地配置与身份信息：不上传 ----------
 # user 端首次运行在【运行目录】下自动生成 config.json，
 # 内含协助者服务器地址、本机唯一身份 user_id、自定义名称 name，属本地私有信息
 config.json
-# helper 端首次运行在 logs/ 下生成 helper.key（令牌签名密钥）
-# 与 helper.db（账号加盐哈希、权限、机器等级、审计），泄露即等于交出控制台
+# helper 端首次运行在 logs/ 下生成 helper.key（令牌签名密钥），泄露即等于交出控制台
 *.key
-*.db
-*.db-wal
-*.db-shm
+# 数据库连接串等本地覆盖配置（*.env / .env.local 之类）
+.env
+.env.*
 
 # ---------- 4. 本地工具与编辑器目录：不上传 ----------
 # AI IDE（Trae 等）在本地生成的会话记录与方案草稿，如 .trae/documents/
 .trae/
+# JetBrains / VS Code / Visual Studio 的本地工程状态
+.idea/
+.vscode/
+*.iml
+.vs/
+# 操作系统杂物
+.DS_Store
+Thumbs.db
+desktop.ini

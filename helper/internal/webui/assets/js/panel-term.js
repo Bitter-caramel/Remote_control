@@ -1,12 +1,12 @@
-/* 通信控制面板：左侧机器列表 + 右侧整块终端。
+/* 终端：为「机器」页选中的那台机器接入一条操作上下文，主区整块留给终端。
    每台机器上，每个用户各有一条独立的「操作上下文」——对应被控端一个独立 shell，
    默认私密、互不干扰。接入某条上下文后才开始收发；输入是独占的
-   （同一时刻只有持有输入锁的人能打字）。他人的上下文要申请授权后才能观看或接续。 */
+   （同一时刻只有持有输入锁的人能打字）。他人的上下文要申请授权后才能观看或接续。
+   机器由外壳（nav.js + shell.js）选择，本面板只管当前这台。 */
 (function () {
   "use strict";
 
   var UI = window.UI;
-  var POLL_MS = 2000;
 
   /* 访问模式/角色 → 界面文案 */
   function roleText(role, ownerName) {
@@ -23,10 +23,9 @@
   }
 
   function mount(ctx) {
-    var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
+    var stage = ctx.stage;
+    var currentBotID = UI.nav.bot();
 
-    var bots = [];
-    var currentBotID = null;
     var curCtx = null;   // { ctxID, ownerName, mode, role, inputName }
     var ws = null;
     var disposed = false;
@@ -61,17 +60,56 @@
     body.append(host);
     stage.append(head, ctxBar, ctxChoices, banner, body);
 
+    /* 手机软键盘没有 Esc / Tab / Ctrl / 方向键，补一条按键条。
+       只在触屏设备（没有悬停 + 粗指针）出现，桌面键盘齐全，不占这一行。 */
+    var keysBar = null;
+    if (window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches) {
+      keysBar = UI.el("div", "term-keys");
+      [
+        ["Esc", "\x1b"],
+        ["Tab", "\t"],
+        ["^C", "\x03"],
+        ["^D", "\x04"],
+        ["←", "\x1b[D"],
+        ["↑", "\x1b[A"],
+        ["↓", "\x1b[B"],
+        ["→", "\x1b[C"],
+      ].forEach(function (k) {
+        var btn = UI.el("button", "term-key", k[0]);
+        btn.type = "button";
+        /* 按下时不让按钮抢走终端的焦点，否则软键盘会被收起 */
+        btn.addEventListener("mousedown", function (e) { e.preventDefault(); });
+        btn.addEventListener("click", function () {
+          sendInput(k[1]);
+          term.focus();
+        });
+        keysBar.append(btn);
+      });
+      stage.append(keysBar);
+    }
+
+    /* 只有持锁（operator）时按键条才有意义，其余状态直接收起 */
+    function syncKeys() {
+      if (keysBar) keysBar.hidden = mode !== "operator";
+    }
+    syncKeys(); // 接入前先收起，避免出现一按没反应的按键
+
     var term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
       scrollback: 5000,
       fontFamily: 'Consolas, "Cascadia Mono", "Microsoft YaHei Mono", monospace',
-      theme: { background: "#1e1e1e" },
+      theme: {
+        background: "#0d1015",
+        foreground: "#d6dde8",
+        cursor: "#3ddc97",
+        selectionBackground: "rgba(61, 220, 151, 0.28)",
+      },
     });
     var fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    term.write("\x1b[90m在左侧选择一台机器即可接入它的操作上下文。\x1b[0m\r\n");
+    term.write("\x1b[90m在「机器」页面挑一台机器，再回到终端即可接入它的操作上下文。\x1b[0m\r\n");
 
     function fitNow() {
       try {
@@ -112,25 +150,26 @@
       bannerBtns.textContent = "";
     }
 
-    /* 当前选中机器的摘要（供「控制台」按机器类型定制功能使用） */
-    function currentBot() {
-      for (var i = 0; i < bots.length; i++) {
-        if (bots[i].id === currentBotID) return bots[i];
-      }
-      return null;
-    }
-
-    /* 把当前上下文同步给底部面板等功能 */
+    /* 把当前上下文同步给底部面板等功能。
+       没有接入上下文时仍发布「机器」这一层的信息，控制台才知道在为谁服务。 */
     function publishCtx() {
+      var info = UI.nav.botInfo();
       if (!curCtx) {
-        UI.ctx.set(null);
+        UI.ctx.set({
+          botID: currentBotID,
+          botName: info ? info.name : "",
+          os: info ? info.os : "",
+          ctxID: "",
+          mode: "",
+          role: "",
+          ownerName: "",
+        });
         return;
       }
-      var bot = currentBot();
       UI.ctx.set({
         botID: currentBotID,
-        botName: bot ? bot.name : "",
-        os: bot ? bot.os : "",
+        botName: info ? info.name : "",
+        os: info ? info.os : "",
         ctxID: curCtx.ctxID,
         mode: curCtx.mode,
         role: role,
@@ -140,6 +179,7 @@
 
     function renderCtxBar() {
       ctxActions.textContent = "";
+      syncKeys();
       if (!curCtx) {
         ctxInfo.textContent = "未接入任何操作上下文";
         return;
@@ -217,13 +257,15 @@
 
     term.onResize(sendSize);
 
-    term.onData(function (data) {
-      /* 不持有输入锁时不发送；服务端还会再拦一道 */
+    /* 键盘输入与按键条走同一条出口：不持有输入锁时不发送（服务端还会再拦一道） */
+    function sendInput(data) {
       if (!UI.session.state.canOperate || mode !== "operator") return;
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "input", data: UI.b64encode(data) }));
       }
-    });
+    }
+
+    term.onData(sendInput);
 
     function connect(ctxID) {
       if (ws) {
@@ -309,6 +351,7 @@
             var why = msg.text || "连接已结束";
             term.write("\r\n\x1b[31m[" + why + "]\x1b[0m\r\n");
             mode = "observer";
+            syncKeys();
             setStatus(why, "bad");
             hideBanner();
             break;
@@ -320,47 +363,28 @@
         }
       };
 
-      sock.onclose = function () {
+      sock.onclose = function (ev) {
         if (disposed || ws !== sock) return;
         ws = null;
         hideBanner();
         mode = "observer";
-        setStatus("连接已断开（点击左侧机器可重连）", "bad");
+        syncKeys();
+        /* 4001 = 服务端发现会话失效：回登录页，别让人对着「重连」反复点 */
+        if (ev && ev.code === 4001) {
+          UI.session.expired();
+          return;
+        }
+        setStatus("连接已断开", "bad");
+        if (!curCtx) return;
+        /* 断线后不必重新选机器：同一个上下文直接重连即可 */
+        showBanner("与 " + currentBotID + " 的终端连接已断开。", "bad", [{
+          label: "重连",
+          onClick: function () { connect(curCtx.ctxID); },
+        }]);
       };
     }
 
-    /* ---------- 第二列：机器列表 ---------- */
-
-    var refreshBtn = UI.el("button", "icon-btn", "刷新");
-    refreshBtn.addEventListener("click", function () { refresh(); });
-    sideHead.append(UI.el("span", "title", "机器"), UI.el("span", "grow"), refreshBtn);
-
-    function renderRows() {
-      sideBody.textContent = "";
-      if (bots.length === 0) {
-        sideBody.append(UI.el("div", "empty", "当前没有机器在线"));
-        return;
-      }
-      bots.forEach(function (b) {
-        var row = UI.el("div", "row" + (b.id === currentBotID ? " active" : ""));
-        row.append(UI.el("span", "dot" + (b.buffered ? " warn" : "")));
-        var main = UI.el("div", "row-main");
-        main.append(
-          UI.el("div", "row-title", b.name || b.id),
-          UI.el("div", "row-sub", b.id + " · " + (b.os || "未知系统")),
-          UI.el("div", "row-sub occupancy", (b.ctx_count || 0) + " 条操作上下文")
-        );
-        row.append(main);
-        row.addEventListener("click", function () { select(b.id); });
-        sideBody.append(row);
-      });
-    }
-
-    function select(botID) {
-      currentBotID = botID;
-      renderRows();
-      loadContexts(botID);
-    }
+    /* ---------- 接入当前机器的上下文 ---------- */
 
     async function loadContexts(botID) {
       setStatus("加载上下文中…", null);
@@ -398,7 +422,7 @@
           ws.close();
           ws = null;
         }
-        UI.ctx.set(null);
+        publishCtx();
         term.reset();
         term.write("\x1b[90m暂无可观看的操作上下文。若想观看他人操作，可在下方发起申请。\x1b[0m\r\n");
         setStatus("暂无可观看的上下文", null);
@@ -417,36 +441,17 @@
       renderChoices(res, pick.id);
     }
 
-    async function refresh() {
-      var list;
-      try {
-        list = await UI.api.bots();
-      } catch (e) {
-        setStatus("无法获取机器列表: " + e.message, "bad");
-        return;
-      }
-      if (disposed) return;
-      bots = list || [];
-      renderRows();
-      /* 首次进入自动接入第一台在线机器 */
-      if (!currentBotID && bots.length > 0) {
-        select(bots[0].id);
-      }
-    }
-
     function onWindowResize() { fitNow(); }
     window.addEventListener("resize", onWindowResize);
 
-    refresh();
-    var timer = setInterval(function () { if (!disposed) refresh(); }, POLL_MS);
-
-    if (window.UIState && window.UIState.bot) {
-      select(window.UIState.bot);
+    if (currentBotID) {
+      loadContexts(currentBotID);
+    } else {
+      term.write("\x1b[90m请先在「机器」页面选择一台机器。\x1b[0m\r\n");
     }
 
     return function dispose() {
       disposed = true;
-      clearInterval(timer);
       hideBanner();
       window.removeEventListener("resize", onWindowResize);
       if (resizeObs) resizeObs.disconnect();
@@ -462,8 +467,10 @@
   UI.registerPanel({
     id: "term",
     name: "终端",
-    icon: "▶",
-    order: 10,
+    icon: "term",
+    desc: "命令行操作",
+    order: 20,
+    scope: "machine",
     mount: mount,
   });
 })();

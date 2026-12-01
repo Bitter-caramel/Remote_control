@@ -4,14 +4,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d10">
   <title>RemoteAssist 控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233ddc97'/%3E%3Ctext x='16' y='21' font-family='Segoe UI,sans-serif' font-size='13' font-weight='700' text-anchor='middle' fill='%2304120c'%3ERA%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/css/app.css">
 </head>
 
 <body>
   <div id="app">
+    <!-- 第一列：全局功能（机器、日志、播报、聊天室、管理） -->
     <nav id="rail"></nav>
+    <!-- 第二列：当前功能自己的列表（机器类功能里是「这台机器能做什么」） -->
     <aside id="side">
       <div id="side-head"></div>
       <div id="side-body"></div>
@@ -27,17 +31,48 @@
   <!-- 登录卡片：未登录时不构建任何功能面板，只显示它 -->
   <div id="login" hidden>
     <form id="login-card">
+      <div class="login-brand"><span class="login-logo">RA</span></div>
       <div class="login-title">RemoteAssist 控制台</div>
+      <div class="login-sub">远程协助 · 终端 / 桌面 / 文件</div>
       <label class="field">
         <span>账号</span>
         <input id="login-user" name="username" autocomplete="username" autofocus required>
       </label>
       <label class="field">
         <span>密码</span>
-        <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+        <div class="pass-row">
+          <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+          <button id="login-toggle" type="button" class="icon-btn" title="显示密码">显示</button>
+        </div>
       </label>
       <div id="login-msg" class="login-msg"></div>
       <button id="login-submit" type="submit">登录</button>
+      <div class="login-hint">账号名会记住在本机，密码不会。</div>
+    </form>
+  </div>
+
+  <!-- 强制改密：初始口令或被管理员重置的口令，必须先改掉才能进控制台 -->
+  <div id="chpw" hidden>
+    <form id="chpw-card">
+      <div class="login-brand"><span class="login-logo">RA</span></div>
+      <div class="login-title">请先修改登录口令</div>
+      <div class="login-sub">当前口令是初始口令（或刚被管理员重置），改完才能使用控制台。</div>
+      <label class="field">
+        <span>当前口令</span>
+        <input id="chpw-old" name="old_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label class="field">
+        <span>新口令</span>
+        <input id="chpw-new" name="new_password" type="password" autocomplete="new-password" required>
+      </label>
+      <label class="field">
+        <span>确认</span>
+        <input id="chpw-new2" name="confirm_password" type="password" autocomplete="new-password" required>
+      </label>
+      <div id="chpw-msg" class="login-msg"></div>
+      <button id="chpw-submit" type="submit">修改并重新登录</button>
+      <button id="chpw-logout" type="button" class="login-link">退出登录</button>
+      <div class="login-hint">口令至少 6 位。修改后该账号在所有设备上的登录都会失效。</div>
     </form>
   </div>
 
@@ -45,18 +80,28 @@
   <script src="/vendor/addon-fit.js"></script>
   <script src="/js/registry.js"></script>
   <script src="/js/api.js"></script>
+  <script src="/js/icons.js"></script>
   <script src="/js/ctx.js"></script>
+  <script src="/js/nav.js"></script>
   <script src="/js/session.js"></script>
+  <script src="/js/chat-feed.js"></script>
   <script src="/js/dock.js"></script>
+  <script src="/js/panel-machines.js"></script>
   <script src="/js/panel-contexts.js"></script>
   <script src="/js/panel-console.js"></script>
   <script src="/js/tool-file.js"></script>
+  <script src="/js/panel-info.js"></script>
+  <script src="/js/panel-files.js"></script>
   <script src="/js/panel-term.js"></script>
+  <script src="/js/panel-desktop.js"></script>
   <script src="/js/panel-logs.js"></script>
   <script src="/js/panel-events.js"></script>
+  <script src="/js/panel-chat.js"></script>
   <script src="/js/panel-users.js"></script>
   <script src="/js/panel-botadmin.js"></script>
   <script src="/js/panel-replay.js"></script>
+  <script src="/js/panel-audit.js"></script>
+  <script src="/js/panel-settings.js"></script>
   <script src="/js/shell.js"></script>
 </body>
 

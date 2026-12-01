@@ -8,13 +8,6 @@
 
   var UI = window.UI;
 
-  function fmtTime(s) {
-    if (!s) return "从未登录";
-    var d = new Date(s);
-    if (isNaN(d.getTime()) || d.getFullYear() < 2000) return "从未登录";
-    return d.toLocaleString();
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -60,7 +53,11 @@
         sideBody.append(row);
       }
       if (!creating && users.length === 0) {
-        sideBody.append(UI.el("div", "empty", "暂无账号"));
+        sideBody.append(UI.empty({
+          icon: "users",
+          title: "还没有账号",
+          hint: "点左上方「新增」，创建第一个可登录的账号。",
+        }));
       }
       users.forEach(function (u) {
         var active = !creating && current && u.id === current.id;
@@ -69,9 +66,10 @@
         var main = UI.el("div", "row-main");
         main.append(UI.el("div", "row-title", u.display_name || u.username));
         main.append(UI.el("div", "row-sub",
-          u.username + " · " + u.role_name + (u.disabled ? " · 已停用" : "")));
+          u.username + " · " + u.role_name + (u.disabled ? " · 已停用" : "") +
+          (u.must_change_password ? " · 待改口令" : "")));
         r.append(main);
-        r.addEventListener("click", function () {
+        UI.clickable(r, function () {
           creating = false;
           current = u;
           renderRows();
@@ -99,7 +97,11 @@
       }
       if (!current) {
         titleEl.textContent = "用户管理";
-        body.append(UI.el("div", "placeholder", "在左侧选择一个账号，或点「新增」创建账号"));
+        body.append(UI.empty({
+          icon: "users",
+          title: "没有选择账号",
+          hint: "在左侧点一个账号进行编辑，或点「新增」创建账号。",
+        }));
         return;
       }
       titleEl.textContent = "用户：" + current.username;
@@ -121,7 +123,8 @@
       sec.append(UI.field("账号名", name), UI.field("显示名", display),
         UI.field("角色", role), UI.field("口令", pass));
       sec.append(UI.el("div", "tip",
-        "口令以 PBKDF2 加盐哈希保存，服务端不存明文；留空时生成的口令只在创建成功后显示一次。"));
+        "口令以 PBKDF2 加盐哈希保存，服务端不存明文；留空时生成的口令只在创建成功后显示一次。" +
+        "新账号首次登录需先修改口令，改完才能使用控制台。"));
 
       var btn = UI.el("button", "primary-btn", "创建账号");
       var err = UI.el("div", "tip bad");
@@ -171,8 +174,12 @@
 
       var info = UI.section("账号信息");
       info.append(UI.el("div", "kv", "账号：" + u.username));
-      info.append(UI.el("div", "kv", "最近登录：" + fmtTime(u.last_login_at)));
-      info.append(UI.el("div", "kv", "创建时间：" + fmtTime(u.created_at)));
+      info.append(UI.el("div", "kv", "最近登录：" + UI.fmt.dateTime(u.last_login_at, "从未登录")));
+      info.append(UI.el("div", "kv", "创建时间：" + UI.fmt.dateTime(u.created_at, "从未登录")));
+      if (u.must_change_password) {
+        info.append(UI.el("div", "kv",
+          "口令状态：仍是初始/重置口令，对方登录后必须先修改才能使用控制台"));
+      }
       box.append(info);
 
       var sec = UI.section("角色（决定能用哪些功能）");
@@ -200,12 +207,12 @@
 
       var pwBtn = UI.el("button", "icon-btn", "重置口令");
       pwBtn.addEventListener("click", async function () {
-        if (!window.confirm("重置 " + u.username + " 的口令？该账号已登录的会话会立即失效。")) return;
+        if (!window.confirm("重置 " + u.username + " 的口令？该账号已登录的会话会立即失效，下次登录需先修改口令。")) return;
         pwBtn.disabled = true;
         try {
           var out = await UI.api.setUserPassword(u.id, "");
           pendingSecret = (out && out.password) || "";
-          setStatus("已重置 " + u.username + " 的口令");
+          setStatus("已重置 " + u.username + " 的口令，对方下次登录需先修改");
           await load(u.id);
         } catch (e) {
           setStatus(e.message, true);
@@ -217,7 +224,8 @@
       var delBtn = UI.el("button", "icon-btn danger", "删除账号");
       delBtn.addEventListener("click", function () {
         if (!window.confirm("删除账号 " + u.username + "？该操作不可恢复。")) return;
-        current = null;
+        /* 先不动 current：请求失败时右侧表单还在，用户不用重新找这个账号；
+           删除成功后 load() 找不到它，自然会回到空状态。 */
         act(delBtn, function () { return UI.api.deleteUser(u.id); }, "已删除 " + u.username);
       });
 
@@ -264,7 +272,7 @@
   UI.registerPanel({
     id: "users",
     name: "用户",
-    icon: "☺",
+    icon: "users",
     order: 80,
     minRole: 3,
     mount: mount,

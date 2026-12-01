@@ -22,15 +22,22 @@ package webui
 //	插件功能（features/*）：见 features.go 导入清单与各功能包注释（当前：file 文件传输）
 //	见 context_api.go：/api/bots/{id}/ctx、/api/ctx/*、/api/me/*（申请 / 授权 / 默认可看 / 我的上下文）
 //	见 replay_api.go：/api/replay/settings（命令历史回放保留策略，管理员）
+//	见 chat.go：/api/chat/*（公共运维聊天室：历史、发送、文件、撤回、WebSocket 推送）
 //	见 admin.go：/api/users*、/api/bots/all、机器分级与备注
+//	见 audit_api.go：/api/audit（审计日志，仅管理员）
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -50,19 +57,152 @@ import (
 //go:embed assets
 var assetsFS embed.FS
 
-// Server Web 控制台
-type Server struct {
-	m    *core.Manager
-	prog *logx.ProgramLog
-	st   *store.Store
-	auth *auth.Authenticator
-	up   websocket.Upgrader
+// asset 一份内嵌静态资源：原始字节 + 可选预压缩字节。
+// 压缩在启动时做一次（资源已编进 exe，不可能再变），请求路径上零开销。
+type asset struct {
+	data []byte
+	gz   []byte
 }
 
-// Register 把 Web 控制台挂到 mux 上
+// gzipMinSize 小于这个体积的文件（图标、favicon 之类）压缩收益抵不上头部开销
+const gzipMinSize = 1024
+
+// serveAssets 内嵌静态资源。
+//
+// 资源编进 exe 后修改时间恒为零，http.FileServer 既不给 Last-Modified 也不给
+// ETag，浏览器每次刷新只能整包重下（xterm.js + app.css 就近 340KB）。
+// 这里用「全部资源内容的哈希」当 ETag：同一次构建内所有文件共用一个版本号，
+// 重新编译后整包失效；配合 no-cache，刷新时走 304，不再重传正文。
+//
+// 另外对文本资源（js/css/html/svg）在启动时预压缩一份 gzip：控制台常经 VPN 或
+// 手机网络访问，原始 xterm.js 近 300KB，压缩后约 1/4。gzip 变体用独立 ETag，
+// 避免代理把两种编码当同一份缓存。
+func serveAssets(fsys fs.FS) http.Handler {
+	stamp := assetStamp(fsys)
+	assets := make(map[string]asset, 32)
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		assets[p] = asset{data: data, gz: gzipAsset(p, data)}
+		return nil
+	})
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == "" || name == "." {
+			name = "index.html"
+		}
+		a, ok := assets[name]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Cache-Control", "no-cache")
+		h.Set("Vary", "Accept-Encoding")
+		// ServeContent 负责 Content-Type（按扩展名）、Content-Length、HEAD 与 304
+		if a.gz != nil && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("ETag", `"`+stamp+`-gz"`)
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(a.gz))
+			return
+		}
+		h.Set("ETag", `"`+stamp+`"`)
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(a.data))
+	})
+}
+
+// gzipAsset 预压缩文本资源；压完不比原文小（或本来就不是文本）时返回 nil，
+// 请求时回落到原始字节。
+func gzipAsset(name string, data []byte) []byte {
+	if len(data) < gzipMinSize || !compressible(name) {
+		return nil
+	}
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil
+	}
+	if _, err := zw.Write(data); err != nil {
+		return nil
+	}
+	if err := zw.Close(); err != nil || buf.Len() >= len(data) {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// compressible 按扩展名判断是否值得压缩（已经压过的图片/字体不在此列）
+func compressible(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".js", ".css", ".html", ".svg", ".json", ".map", ".txt":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip 解析 Accept-Encoding，q=0 视为明确拒绝
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		fields := strings.Split(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
+			continue
+		}
+		for _, p := range fields[1:] {
+			p = strings.TrimSpace(p)
+			if p == "q=0" || p == "q=0.0" || p == "q=0.00" || p == "q=0.000" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// assetStamp 按路径排序后把内嵌资源整体哈希成 16 位十六进制串。
+func assetStamp(fsys fs.FS) string {
+	sum := sha256.New()
+	// fs.WalkDir 保证按字典序遍历，同一份资源每次构建得到同一个值
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		sum.Write([]byte(p))
+		sum.Write([]byte{0})
+		sum.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(sum.Sum(nil))[:16]
+}
+
+// Server Web 控制台
+type Server struct {
+	m        *core.Manager
+	prog     *logx.ProgramLog
+	st       *store.Store
+	auth     *auth.Authenticator
+	up       websocket.Upgrader
+	chat     *chatHub
+	filesDir string // 聊天室文件存放目录（文件名即 file_id）
+	// 聊天室频率限制（按账号）：发言防止脚本刷屏，上传防止反复塞大文件
+	sendLimit   *rateLimiter
+	uploadLimit *rateLimiter
+}
+
+// Register 把 Web 控制台挂到 mux 上。
+// filesDir 是聊天室文件目录，由调用方按部署位置决定；目录不存在时在首次上传时创建。
 func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
-	st *store.Store, a *auth.Authenticator) *Server {
-	s := &Server{m: m, prog: prog, st: st, auth: a}
+	st *store.Store, a *auth.Authenticator, filesDir string) *Server {
+	s := &Server{m: m, prog: prog, st: st, auth: a, filesDir: filesDir}
 	s.up = websocket.Upgrader{CheckOrigin: s.sameOrigin}
 
 	static, err := fs.Sub(assetsFS, "assets")
@@ -70,7 +210,7 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 		prog.Error("Web 控制台静态资源不可用: %v", err)
 		return s
 	}
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.Handle("/", serveAssets(static))
 
 	// 登录态
 	mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -85,6 +225,9 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	// 播报
 	mux.Handle("GET /api/events", a.RequireAuth(http.HandlerFunc(s.handleEvents)))
 
+	// 公共运维聊天室：历史 / 发送 / 撤回 / 实时推送（见 chat.go）
+	s.registerChat(mux)
+
 	// 操作上下文：列上下文 / 打开自己的上下文 / 申请 / 授权 / 默认可看
 	mux.Handle("GET /api/bots/{id}/ctx", a.RequireAuth(http.HandlerFunc(s.handleCtxList)))
 	mux.Handle("POST /api/bots/{id}/ctx", a.RequireAuth(http.HandlerFunc(s.handleCtxOpen)))
@@ -95,6 +238,9 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("POST /api/ctx/grants/{id}/revoke", a.RequireAuth(http.HandlerFunc(s.handleCtxRevoke)))
 	mux.Handle("POST /api/me/watch-default", a.RequireAuth(http.HandlerFunc(s.handleWatchDefault)))
 	mux.Handle("GET /api/me/contexts", a.RequireAuth(http.HandlerFunc(s.handleMyContexts)))
+	// 自己的资料与口令（设置面板用，见 me_api.go）
+	mux.Handle("POST /api/me/profile", a.RequireAuth(http.HandlerFunc(s.handleProfile)))
+	mux.Handle("POST /api/me/password", a.RequireAuth(http.HandlerFunc(s.handlePassword)))
 
 	// 文件传输等插件功能（features/*）：从注册表统一挂载，新增功能不改这里
 	feat.MountAll(feat.Deps{M: m, Prog: prog, St: st, Auth: a}, mux)
@@ -103,6 +249,7 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("GET /api/bots/all", a.RequireAdmin(http.HandlerFunc(s.handleBotsAll)))
 	mux.Handle("POST /api/bots/{id}/min-role", a.RequireAdmin(http.HandlerFunc(s.handleBotMinRole)))
 	mux.Handle("POST /api/bots/{id}/note", a.RequireAdmin(http.HandlerFunc(s.handleBotNote)))
+	mux.Handle("POST /api/bots/{id}/token-reset", a.RequireAdmin(http.HandlerFunc(s.handleBotTokenReset)))
 
 	// 账号管理（仅管理员）
 	mux.Handle("GET /api/users", a.RequireAdmin(http.HandlerFunc(s.handleUserList)))
@@ -111,6 +258,8 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 	mux.Handle("POST /api/users/{id}/password", a.RequireAdmin(http.HandlerFunc(s.handleUserPassword)))
 	mux.Handle("POST /api/users/{id}/disabled", a.RequireAdmin(http.HandlerFunc(s.handleUserDisabled)))
 	mux.Handle("DELETE /api/users/{id}", a.RequireAdmin(http.HandlerFunc(s.handleUserDelete)))
+	// 审计日志（仅管理员，见 audit_api.go）
+	mux.Handle("GET /api/audit", a.RequireAdmin(http.HandlerFunc(s.handleAuditList)))
 
 	// 命令历史回放保留策略（仅管理员）
 	mux.Handle("GET /api/replay/settings", a.RequireAdmin(http.HandlerFunc(s.handleReplayGet)))
@@ -118,6 +267,23 @@ func Register(mux *http.ServeMux, m *core.Manager, prog *logx.ProgramLog,
 
 	prog.Info("Web 控制台已挂载（登录鉴权已启用）")
 	return s
+}
+
+// SecurityHeaders 给控制台响应统一加上安全头。
+// 前端资源全部内嵌在同源里，没有外链，所以 CSP 可以收得很紧：
+// 只允许同源脚本与样式、data: 图片（登录页的 favicon）以及 ws/wss 连接。
+func SecurityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:; connect-src 'self' ws: wss:; " +
+		"object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // sameOrigin 收紧 WebSocket 的跨站限制：
@@ -138,21 +304,26 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 
 // sessionInfo 下发给前端的当前身份
 type sessionInfo struct {
+	UserID       int64  `json:"user_id"` // 前端据此判断「哪些聊天气泡是自己的」
 	Username     string `json:"username"`
 	DisplayName  string `json:"display_name"`
 	Role         int    `json:"role"`
 	RoleName     string `json:"role_name"`
 	CanOperate   bool   `json:"can_operate"`
 	WatchDefault bool   `json:"watch_default"` // 用户级「默认可看」是否开启
+	// MustChangePassword 当前口令是初始口令或被管理员重置过，前端据此弹「强制改密」
+	MustChangePassword bool `json:"must_change_password"`
 }
 
 func newSessionInfo(id *auth.Identity) sessionInfo {
 	return sessionInfo{
-		Username:    id.Username,
-		DisplayName: id.DisplayName,
-		Role:        id.Role,
-		RoleName:    store.RoleName(id.Role),
-		CanOperate:  id.CanOperate(),
+		UserID:             id.UserID,
+		Username:           id.Username,
+		DisplayName:        id.DisplayName,
+		Role:               id.Role,
+		RoleName:           store.RoleName(id.Role),
+		CanOperate:         id.CanOperate(),
+		MustChangePassword: id.MustChangePassword,
 	}
 }
 
@@ -176,8 +347,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, id, err := s.auth.Login(in.Username, in.Password, ip, r.UserAgent())
 	if err != nil {
 		status := http.StatusUnauthorized
-		if errors.Is(err, auth.ErrDisabled) {
+		switch {
+		case errors.Is(err, auth.ErrDisabled):
 			status = http.StatusForbidden
+		case errors.Is(err, auth.ErrTooManyAttempts):
+			status = http.StatusTooManyRequests
 		}
 		s.prog.Info("登录失败: 账号=%s IP=%s 原因=%s",
 			store.NormalizeUsername(in.Username), ip, err.Error())
@@ -436,6 +610,15 @@ func (s *Server) handleTerm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+
+	/* 会话失效（改口令 / 被踢下线 / 过期）后这条长连接也要断；
+	   4001 是与前端的约定：收到就弹回登录页，而不是继续重连。 */
+	stopWatch := feat.WatchSession(func() bool { return s.auth.Valid(id.SID) }, func() {
+		_ = conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(4001, "登录状态已失效"), time.Now().Add(time.Second))
+		_ = conn.Close()
+	})
+	defer stopWatch()
 
 	b := s.m.Get(botID)
 	if b == nil {

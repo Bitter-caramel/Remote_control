@@ -11,13 +11,6 @@
 
   var UI = window.UI;
 
-  function fmtTime(s) {
-    if (!s) return "—";
-    var d = new Date(s);
-    if (isNaN(d.getTime()) || d.getFullYear() < 2000) return "—";
-    return d.toLocaleString();
-  }
-
   function mount(ctx) {
     var sideHead = ctx.sideHead, sideBody = ctx.sideBody, stage = ctx.stage;
 
@@ -44,7 +37,11 @@
     function renderRows() {
       sideBody.textContent = "";
       if (bots.length === 0) {
-        sideBody.append(UI.el("div", "empty", "还没有任何机器连接过"));
+        sideBody.append(UI.empty({
+          icon: "server",
+          title: "还没有机器接入过",
+          hint: "被控机上运行 user.exe 接入后，这里会出现它的等级与备注。",
+        }));
         return;
       }
       bots.forEach(function (b) {
@@ -55,7 +52,7 @@
         main.append(UI.el("div", "row-sub",
           b.id + " · " + UI.session.roleName(b.min_role) + "及以上"));
         row.append(main);
-        row.addEventListener("click", function () {
+        UI.clickable(row, function () {
           current = b;
           renderRows();
           renderForm();
@@ -68,7 +65,11 @@
       body.textContent = "";
       if (!current) {
         titleEl.textContent = "机器管理";
-        body.append(UI.el("div", "placeholder", "在左侧选择一台机器"));
+        body.append(UI.empty({
+          icon: "server",
+          title: "没有选择机器",
+          hint: "在左侧点一台机器，查看并调整它的可见等级与备注。",
+        }));
         return;
       }
       titleEl.textContent = "机器：" + (current.name || current.id);
@@ -96,8 +97,8 @@
       info.append(UI.el("div", "kv", "系统：" + (b.os || "未知")));
       info.append(UI.el("div", "kv",
         "状态：" + (b.online ? (b.buffered ? "疑似掉线（缓存区）" : "在线 " + b.addr) : "离线")));
-      info.append(UI.el("div", "kv", "最近在线：" + fmtTime(b.last_seen)));
-      info.append(UI.el("div", "kv", "首次连接：" + fmtTime(b.first_seen)));
+      info.append(UI.el("div", "kv", "最近在线：" + UI.fmt.dateTime(b.last_seen)));
+      info.append(UI.el("div", "kv", "首次连接：" + UI.fmt.dateTime(b.first_seen)));
       box.append(info);
 
       var lvl = UI.section("可见等级");
@@ -128,6 +129,23 @@
       noteRow.append(note, noteBtn);
       noteSec.append(noteRow);
       box.append(noteSec);
+
+      /* 接入令牌：平时不用管。被控端 config.json 丢失、或怀疑有人冒用这个 botID 时才重置；
+         重置后该机器会被断开，下次上线重新绑定并保存新令牌。 */
+      var tokSec = UI.section("接入令牌");
+      var tokBtn = UI.el("button", "primary-btn", "重置接入令牌");
+      tokBtn.addEventListener("click", function () {
+        if (!window.confirm("重置 " + b.id + " 的接入令牌？\n" +
+          "该机器会被立即断开，下次上线重新绑定新令牌；\n" +
+          "重置到它上线之间的空档，知道 botID 的人可能抢先占用。")) return;
+        act(tokBtn, function () { return UI.api.resetBotToken(b.id); },
+          "已重置，等待该机器重新上线");
+      });
+      tokSec.append(tokBtn);
+      tokSec.append(UI.el("div", "tip",
+        "被控端把注册令牌保存在本地 config.json，丢失后会被服务端拒绝接入。" +
+        "重置只清空服务端记录，机器下次上线会自动绑定并写回新令牌。"));
+      box.append(tokSec);
 
       return box;
     }
@@ -164,8 +182,8 @@
 
   UI.registerPanel({
     id: "botadmin",
-    name: "机器",
-    icon: "▣",
+    name: "机器管理",
+    icon: "server",
     order: 90,
     minRole: 3,
     mount: mount,

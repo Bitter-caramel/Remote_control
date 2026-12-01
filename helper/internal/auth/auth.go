@@ -42,6 +42,10 @@ type Identity struct {
 	DisplayName string
 	Role        int
 	SID         string
+
+	// MustChangePassword 仍在使用初始口令（或被管理员重置的口令），
+	// 必须先改口令：除查看身份、改口令、登出外一律拒绝。
+	MustChangePassword bool
 }
 
 // CanOperate 能否对机器执行操作（观察者只能看）
@@ -52,9 +56,10 @@ func (i *Identity) IsAdmin() bool { return i.Role >= store.RoleAdmin }
 
 // Authenticator 登录鉴权器：签发/校验令牌，并解析请求身份
 type Authenticator struct {
-	st  *store.Store
-	key []byte // JWT 签名密钥（与口令哈希无关）
-	ttl time.Duration
+	st      *store.Store
+	key     []byte // JWT 签名密钥（与口令哈希无关）
+	ttl     time.Duration
+	limiter *loginLimiter // 登录失败限速（见 limit.go）
 }
 
 // New 构造鉴权器；ttl <= 0 时使用 SessionTTL
@@ -62,7 +67,7 @@ func New(st *store.Store, key []byte, ttl time.Duration) *Authenticator {
 	if ttl <= 0 {
 		ttl = SessionTTL
 	}
-	return &Authenticator{st: st, key: key, ttl: ttl}
+	return &Authenticator{st: st, key: key, ttl: ttl, limiter: newLoginLimiter()}
 }
 
 // Store 数据层（webui 需要读账号列表与机器等级）
@@ -73,23 +78,35 @@ func (a *Authenticator) TTL() time.Duration { return a.ttl }
 
 // Login 校验账号口令，登记会话并签发令牌。
 // 口令永远不会写进令牌——令牌里只有会话 ID 与账号 ID。
+//
+// 失败次数受 limit.go 的限速约束：连续失败过多时直接拒绝，
+// 不再继续做慢哈希，免得一次爆破把 CPU 也拖垮。
 func (a *Authenticator) Login(username, password, ip, ua string) (string, *Identity, error) {
+	now := time.Now()
+	accountKey, sourceKey := loginKeys(username, ip)
+	if wait := a.limiter.locked(accountKey, sourceKey, now); wait > 0 {
+		return "", nil, lockError(wait)
+	}
+
 	acct, err := a.st.AccountByUsername(username)
 	if err != nil {
 		_, _ = Derive(password, dummySalt, DefaultIterations) // 对齐耗时
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrBadCredentials
 	}
 	if acct.Disabled {
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrDisabled
 	}
 	if !Verify(password, acct.Salt, acct.PasswordHash, acct.Iterations) {
+		a.limiter.fail(accountKey, sourceKey, now)
 		a.auditLoginFailed(username, ip)
 		return "", nil, ErrBadCredentials
 	}
+	a.limiter.reset(accountKey, sourceKey)
 
-	now := time.Now()
 	sid, err := newSID()
 	if err != nil {
 		return "", nil, err
@@ -125,7 +142,7 @@ func (a *Authenticator) Login(username, password, ip, ua string) (string, *Ident
 	})
 	return token, &Identity{
 		UserID: acct.ID, Username: acct.Username, DisplayName: acct.DisplayName,
-		Role: acct.Role, SID: sid,
+		Role: acct.Role, SID: sid, MustChangePassword: acct.MustChangePassword,
 	}, nil
 }
 
@@ -172,7 +189,7 @@ func (a *Authenticator) Identify(r *http.Request) (*Identity, error) {
 	}
 	return &Identity{
 		UserID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
-		Role: u.Role, SID: claims.SID,
+		Role: u.Role, SID: claims.SID, MustChangePassword: u.MustChangePassword,
 	}, nil
 }
 
@@ -254,8 +271,23 @@ func (a *Authenticator) RequireAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "未登录或会话已失效")
 			return
 		}
+		// 仍持初始/被重置口令的账号只能改口令：否则默认口令可以一直用下去。
+		if id.MustChangePassword && !mustChangeAllowed(r.URL.Path) {
+			writeError(w, http.StatusForbidden, "请先修改初始口令")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 	})
+}
+
+// mustChangeAllowed 强制改口令期间仍然放行的接口：
+// 前端要靠 /api/me 知道该弹改密框，改完要能登出重登。
+func mustChangeAllowed(path string) bool {
+	switch path {
+	case "/api/me", "/api/me/password", "/api/logout":
+		return true
+	}
+	return false
 }
 
 // RequireRole 要求至少 min 档角色（含登录校验）

@@ -13,7 +13,7 @@ helper/
 │   ├── ipc/               本机接入：终端窗口(/attach)、CLI/Agent(/cli)、两者对应的客户端模式
 │   ├── term/              控制台原始模式（UTF-8 代码页、VT 透传），平台差异用构建标签区分
 │   ├── panel/             前台 DOS 命令面板（含内嵌终端降级路径、put/get 文件命令）
-│   ├── store/             本地 SQLite：账号、机器、会话、审计、操作上下文、段回放（schema.sql + 各表查询）
+│   ├── store/             PostgreSQL：账号、机器、会话、审计、操作上下文、段回放、聊天室（schema.sql + 各表查询）
 │   ├── auth/              登录鉴权：PBKDF2 口令、HS256 会话令牌、签名密钥、鉴权中间件
 │   └── webui/             浏览器控制台：内嵌前端 + HTTP/WS 接口 + 管理员接口(admin.go) +
 │                          功能插件（feat/ 注册表 + features/ 自注册子包 + replay_api.go）
@@ -91,6 +91,11 @@ helper 启动后，用浏览器打开 `http://<helper 所在机器的 IP>:8080/`
 - **终端**：第二列是在线机器列表，每台机器下列出各操作上下文的占用者与观看者数量；
   主区是一整块终端（xterm.js），没有聊天式发送框。点开某台机器就是一个真正的交互终端，
   按键直接透传到远端 shell，与 DOS 下 `bot [ID]` 弹窗的体验一致；观看 / 接续他人的上下文需申请获同意。
+- **聊天室**（排在「日志」之前）：公共运维频道，单频道。所有已登录账号可发言，历史落库、
+  向上翻页；`text` / `alert`（普通用户及以上，可 `@机器ID`）/ `notice`（仅管理员，界面置顶）
+  三种消息；斜杠命令 `/help` `/who` `/online` `/bots` `/ctx` `/alert` `/notice`。
+  `WS /api/chat/ws` 只做实时推送，发送与撤回走 REST（本人或管理员可撤回）。
+  审计动作新增 `chat_alert` / `chat_notice`。
 - **日志**：直接查看 programlog / botslog / 每台机器的终端录像。
 - **播报**：接入 / 离开操作上下文、取得 / 释放输入权的历史记录（内存定长环形缓冲，最近 500 条，
   重启清空），点进面板才拉取，可见范围与机器列表一致（按机器等级过滤）。
@@ -165,8 +170,11 @@ Web 控制台与用户端接入共用同一个端口和监听句柄：`/ws` 给�
 
 # 数据库
 
-用纯 Go 的 `modernc.org/sqlite`（不依赖 cgo，可 `CGO_ENABLED=0` 交叉编译），
-库文件在 `logs/helper.db`，WAL 模式，建表语句见 `internal/store/schema.sql`（幂等）。表清单：
+用 `github.com/jackc/pgx/v5`（stdlib 驱动，**纯 Go、不依赖 cgo**，`CGO_ENABLED=0` 交叉编译依然成立），
+数据库为 PostgreSQL：连接串由环境变量 `RA_PG_DSN` 覆盖，默认
+`postgres://ra:ra@127.0.0.1:5432/remoteassist?sslmode=disable`（本机 docker 容器 `ra-pg`，
+`docker start ra-pg` 启动；未设开机自启）。建表语句见 `internal/store/schema.sql`
+（幂等，`store.Open` 启动时执行，`schema_version = 4`）。表清单：
 
 - `users`：账号、显示名、口令哈希、盐、迭代次数、角色、是否停用、令牌版本、时间戳
 - `bots`：机器ID、名称、系统、可见等级 `min_role`、备注、首次/最近上线时间（机器连入时惰性登记）
@@ -175,6 +183,8 @@ Web 控制台与用户端接入共用同一个端口和监听句柄：`/ws` 给�
 - `contexts` / `context_grants` / `context_requests`：操作上下文、观看/接续授权、申请记录
 - `context_segments` / `replay_settings`：上下文段回放与保留策略（管理员可配置）
 - `user_prefs`：用户级偏好（含「默认可看」开关）
+- `chat_messages`：运维聊天室消息（`kind` = text / alert / notice，冗余存当时的署名与角色，
+  `bot_id` 指向告警机器，`created_at` 为 Unix 秒）
 - `meta`：schema 版本号
 
 

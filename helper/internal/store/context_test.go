@@ -1,18 +1,13 @@
 package store
 
 import (
-	"path/filepath"
 	"testing"
 )
 
-// 上下文相关的 SQL 与权限判定无法靠编译发现错误，这里用临时库跑一遍完整链路：
+// 上下文相关的 SQL 与权限判定无法靠编译发现错误，这里用测试库跑一遍完整链路：
 // 建表 → 建上下文 → 申请 → 同意 → 授权生效 → 撤销 → 默认可看兜底。
 func TestContextAccessFlow(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("打开数据库失败: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	a, err := s.CreateUser("alice", "爱丽丝", "h", "s", 1, RoleOperator)
 	if err != nil {

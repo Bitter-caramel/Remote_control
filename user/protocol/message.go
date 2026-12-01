@@ -27,6 +27,18 @@ const (
 	TypeFileGet      = "file_get"       // helper→user：请求下载（首片 ChunkSeq=0 带 Path；后续 ChunkSeq=N 请求下一片）
 	TypeFileGetChunk = "file_get_chunk" // user→helper：一片文件数据（末片 ChunkLast；Err 表示读取出错）
 
+	// 远程桌面：逐帧 JPEG 画面 + PCM 声音 + 鼠标键盘注入。
+	// 画面与声音的 Data 同样用 Base64 承载（JPEG 字节 / int16 LE 交错 PCM），
+	// 保证二进制安全；helper 转给浏览器时改走 WebSocket 二进制帧，不再二次编码。
+	TypeRDStart      = "rd_start"       // 服务端→用户端：开始/重配抓屏（RDWidth/RDFPS/RDQuality/RDMonitor）
+	TypeRDStop       = "rd_stop"        // 服务端→用户端：停止抓屏
+	TypeRDFrame      = "rd_frame"       // 用户端→服务端：一帧 JPEG（RDWidth/RDHeight/RDSeq）
+	TypeRDStatus     = "rd_status"      // 用户端→服务端：抓屏状态/统计（Err 非空为错误；RDFPS/RDKBps）
+	TypeRDAudioStart = "rd_audio_start" // 服务端→用户端：开始采集系统声音（WASAPI 环回）
+	TypeRDAudioStop  = "rd_audio_stop"  // 服务端→用户端：停止采集
+	TypeRDAudio      = "rd_audio"       // 用户端→服务端：一段 PCM（RDSampleRate/RDChannels/RDSeq）
+	TypeRDInput      = "rd_input"       // 服务端→用户端：鼠标键盘事件（RDInput）
+
 	// 操作上下文（Ctx）：一个用户在一台 bot 上的一条独立操作线，对应本机一个独立 shell 进程。
 	// 授权本身不进协议（属于服务端权限数据），这里只负责把终端流按 CtxID 分流。
 	TypeCtxOpen   = "ctx_open"    // 服务端→用户端：开启/复用一条上下文（CtxID、Cols、Rows）
@@ -80,6 +92,7 @@ type Message struct {
 	Rows     int    `json:"rows,omitempty"`     // resize：行数
 	OS       string `json:"os,omitempty"`       // register：被控机系统信息（如 windows/amd64 (10.0.26200)）
 	Name     string `json:"name,omitempty"`     // register：被控机自定义名称（用户在 config.json 里填写）
+	Token    string `json:"token,omitempty"`    // register/register_ack：机器注册令牌（首次上线由服务端下发并保存）
 
 	CtxID string `json:"ctxID,omitempty"` // 操作上下文 ID：终端类消息（input/output/resize/open…）必备
 	Seq   int    `json:"seq,omitempty"`   // ctx_seg_end：段序号；ctx_open：新建 shell 的起始段序号（续接历史，跨重启不回绕）
@@ -93,6 +106,33 @@ type Message struct {
 	ChunkSize int    `json:"chunkSize,omitempty"` // 分片大小（首片告知）
 	ChunkSeq  int    `json:"chunkSeq,omitempty"`  // 分片序号（0 起）
 	ChunkLast bool   `json:"chunkLast,omitempty"` // 是否最后一片
+
+	// 远程桌面字段（画面 / 声音 / 输入）
+	RDWidth      int      `json:"rdWidth,omitempty"`      // 抓屏目标宽度（rd_start）/ 实际帧宽（rd_frame）
+	RDHeight     int      `json:"rdHeight,omitempty"`     // 实际帧高
+	RDFPS        int      `json:"rdFPS,omitempty"`        // 目标帧率 / 实测帧率
+	RDQuality    int      `json:"rdQuality,omitempty"`    // JPEG 质量（30-90）
+	RDMonitor    int      `json:"rdMonitor,omitempty"`    // 显示器序号（0=整个虚拟桌面）
+	RDSeq        int64    `json:"rdSeq,omitempty"`        // 帧 / 音频段序号
+	RDKBps       int      `json:"rdKBps,omitempty"`       // 最近一秒发送码率（KB/s）
+	RDSampleRate int      `json:"rdSampleRate,omitempty"` // 音频采样率
+	RDChannels   int      `json:"rdChannels,omitempty"`   // 音频声道数
+	RDInput      *RDInput `json:"rdInput,omitempty"`      // 鼠标键盘事件
+}
+
+// RDInput 远程桌面的鼠标键盘事件。
+// X/Y 是相对整个虚拟桌面（即抓屏范围）的归一化坐标，范围 0..65535，
+// 被控端用 MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK 直接映射，无需知道真实分辨率。
+type RDInput struct {
+	Kind     string `json:"kind"`               // move | down | up | wheel | key | text
+	X        int    `json:"x,omitempty"`        // move/down/up：0..65535
+	Y        int    `json:"y,omitempty"`        //
+	Button   int    `json:"button,omitempty"`   // 0 左键 1 中键 2 右键
+	Delta    int    `json:"delta,omitempty"`    // 滚轮增量（±120 的倍数，正数向上）
+	VK       int    `json:"vk,omitempty"`       // Windows 虚拟键码
+	Extended bool   `json:"extended,omitempty"` // 是否为扩展键（方向键 / 小键盘 / Right Ctrl 等）
+	Down     bool   `json:"down,omitempty"`     // key：按下 / 抬起
+	Text     string `json:"text,omitempty"`     // text：要输入的 Unicode 文本（支持中文等非 ASCII）
 }
 
 // EncodeB64 把原始字节编码进消息字段
