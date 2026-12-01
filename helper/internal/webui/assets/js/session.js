@@ -30,6 +30,7 @@
   var chpwNew2 = document.getElementById("chpw-new2");
   var chpwMsg = document.getElementById("chpw-msg");
   var chpwSubmit = document.getElementById("chpw-submit");
+  var chpwLogout = document.getElementById("chpw-logout");
 
   /* 只记账号名，密码永远不落地：下次打开省得再想自己叫什么 */
   var REMEMBER_KEY = "ra.login.user";
@@ -191,6 +192,23 @@
           chpwSubmit.textContent = "修改并重新登录";
         }
       }
+    });
+  }
+
+  /* 改密卡片上的退出：登录错了账号时不必先改口令再登出（服务端此时只放行登出） */
+  if (chpwLogout) {
+    chpwLogout.addEventListener("click", async function () {
+      if (chpwLogout.disabled) return;
+      chpwLogout.disabled = true;
+      try {
+        await UI.api.logout();
+      } catch (e) {
+        /* 会话可能已失效，忽略即可 */
+      }
+      state.mustChange = false;
+      hideChpw();
+      showLogin("");
+      chpwLogout.disabled = false;
     });
   }
 
