@@ -14,9 +14,36 @@
   var UI = window.UI;
 
   var rail = document.getElementById("rail");
+  var side = document.getElementById("side");
   var sideHead = document.getElementById("side-head");
   var sideBody = document.getElementById("side-body");
   var stage = document.getElementById("stage");
+
+  /* ---------- 窄屏抽屉 ----------
+     手机宽度放不下「导航 + 列表 + 主区」三列，第二列改为覆盖式抽屉：
+     由底部导航的「操作」按钮滑出，选完自动收起。宽屏下按钮被 CSS 藏掉，
+     body 上的 side-open 也没有任何样式，因此桌面行为完全不变。 */
+  var sideToggle = null;
+
+  function narrow() {
+    return window.matchMedia("(max-width: 640px)").matches;
+  }
+
+  function setSideOpen(on) {
+    var open = !!on;
+    document.body.classList.toggle("side-open", open);
+    if (!sideToggle) return;
+    sideToggle.classList.toggle("active", open);
+    sideToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  /* 第二列没有内容时（设置这类没有列表的功能）抽屉无从打开，按钮也藏起来 */
+  function syncSideToggle() {
+    if (!sideToggle) return;
+    var empty = !sideHead.textContent.trim() && sideBody.children.length === 0;
+    sideToggle.hidden = empty;
+    if (empty) setSideOpen(false);
+  }
 
   var started = false;
   var buttons = {};
@@ -165,7 +192,20 @@
     closeSwitcher();
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeSwitcher();
+    if (e.key === "Escape") {
+      closeSwitcher();
+      setSideOpen(false);
+    }
+  });
+
+  /* 抽屉里点中一行就收起：手机宽度一次只看一边，选完立刻回到主区 */
+  sideBody.addEventListener("click", function (e) {
+    if (!document.body.classList.contains("side-open")) return;
+    if (e.target.closest && e.target.closest(".row, .op")) setSideOpen(false);
+  });
+
+  window.addEventListener("resize", function () {
+    if (!narrow()) setSideOpen(false);
   });
 
   /* 第三列：这台机器能做什么 */
@@ -210,6 +250,7 @@
     if (!force && activeID === panel.id) return;
 
     closeSwitcher();
+    setSideOpen(false);
     teardown();
     activeID = panel.id;
     if (panel.scope === "machine") lastMachineID = panel.id;
@@ -217,6 +258,10 @@
     Object.keys(buttons).forEach(function (k) {
       buttons[k].classList.toggle("active", k === panel.id);
     });
+    /* 手机底栏放不下所有功能（可横向滚动）：把当前功能滚进可视区 */
+    if (narrow() && buttons[panel.id]) {
+      buttons[panel.id].scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     if (location.hash.slice(1) !== panel.id) {
       history.replaceState(null, "", "#" + panel.id);
     }
@@ -283,6 +328,31 @@
     started = true;
 
     rail.append(UI.el("div", "brand", "RA"));
+
+    /* 窄屏抽屉的开关按钮：放在导航条首位（宽屏由 CSS 隐藏） */
+    sideToggle = UI.el("button", "rail-item rail-side-toggle");
+    sideToggle.append(panelIcon("panel", "ico"), UI.el("span", "rail-label", "操作"));
+    sideToggle.title = "打开操作 / 列表";
+    sideToggle.setAttribute("aria-expanded", "false");
+    sideToggle.addEventListener("click", function () {
+      setSideOpen(!document.body.classList.contains("side-open"));
+    });
+    rail.append(sideToggle);
+
+    /* 抽屉打开时盖住主区，点遮罩关掉 */
+    var scrim = UI.el("div", "side-scrim");
+    scrim.addEventListener("click", function () { setSideOpen(false); });
+    document.getElementById("app").append(scrim);
+
+    /* 面板往往异步填充第二列，用观察者同步开关的可见性 */
+    if (window.MutationObserver) {
+      new MutationObserver(syncSideToggle).observe(side, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+    syncSideToggle();
 
     globalPanels().forEach(function (panel) {
       var btn = UI.el("button", "rail-item");

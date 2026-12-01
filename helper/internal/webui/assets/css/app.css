@@ -197,6 +197,11 @@ body {
   text-overflow: ellipsis;
 }
 
+/* 手机底栏的「操作」抽屉开关：宽屏下第二列本来就常驻，不需要它 */
+.rail-side-toggle {
+  display: none;
+}
+
 /* 导航角标：未读数（99+ 封顶）；hot 表示其中有人@我 */
 .rail-badge {
   position: absolute;
@@ -297,6 +302,11 @@ body {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* 窄屏抽屉的遮罩：宽屏没有抽屉，这个元素干脆不参与布局（见文件末尾的窄屏适配） */
+.side-scrim {
+  display: none;
 }
 
 /* 窄列里的说明卡片（设置等没有左列列表的全局面板） */
@@ -2580,5 +2590,152 @@ input[type="checkbox"] {
   }
   .row {
     padding: 8px 10px;
+  }
+}
+
+/* 手机竖屏：单列 + 底部导航。
+   640px 以下三列已经并存不下（主区会被挤到 200px 左右，终端与桌面完全没法用），
+   因此换成「上主区、下导航条」的单列结构；第二列变成覆盖式抽屉，由底部的
+   「操作」按钮滑出，选择后自动收起——窄屏一次只专注一边。 */
+@media (max-width: 640px) {
+  :root {
+    /* 两列侧栏不再占宽：#dock 的 left 计算随之归零 */
+    --rail-w: 0px;
+    --ops-w: 0px;
+    --rail-h: 54px;
+    --header-h: 50px;
+  }
+
+  #app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100dvh;
+  }
+
+  /* 第一列：底部横向导航条 */
+  #rail {
+    grid-column: 1;
+    grid-row: 2;
+    width: auto;
+    height: var(--rail-h);
+    flex-direction: row;
+    align-items: stretch;
+    padding: 0 2px;
+    gap: 0;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  #rail::-webkit-scrollbar {
+    display: none;
+  }
+  #rail .brand {
+    display: none;
+  }
+
+  .rail-item {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: 58px;
+    padding: 5px 4px 4px;
+  }
+  .rail-item > .rail-label {
+    display: block;
+    max-width: 56px;
+    font-size: 9.5px;
+  }
+  #rail .rail-foot {
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  /* 抽屉开关：底栏放不下所有功能时会横向滚动，把它钉在左侧，永远点得到 */
+  .rail-side-toggle {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg-1);
+    display: flex;
+  }
+  .rail-side-toggle[hidden] {
+    display: none;
+  }
+
+  /* 第二列：左侧滑出，覆盖主区，不改变主区宽度（终端不必重新 fit） */
+  #side {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: var(--rail-h);
+    z-index: 22;
+    width: min(86vw, 320px);
+    border-right: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-2);
+    transform: translateX(-100%);
+    transition: transform var(--t) var(--ease);
+  }
+  body.side-open #side {
+    transform: none;
+  }
+
+  .side-scrim {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: var(--rail-h);
+    z-index: 21;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  body.side-open .side-scrim {
+    display: block;
+  }
+
+  #stage {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .stage-head {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .stage-head .title {
+    font-size: 14px;
+  }
+  .stage-head .status {
+    max-width: 40%;
+  }
+  .stage-toolbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+  .stage-toolbar .input {
+    flex: 1 1 150px;
+  }
+  .machine-body {
+    padding: 12px;
+  }
+
+  /* 底部面板：整条贴在导航条之上，收起时浮在导航条右上 */
+  #dock {
+    bottom: var(--rail-h);
+    max-height: 55vh;
+  }
+  #dock.collapsed {
+    right: 10px;
+    bottom: calc(var(--rail-h) + 10px);
+  }
+  #dock-body {
+    padding: 10px 12px 14px;
+  }
+
+  /* 登录 / 改密卡片：不再固定 328px，320px 宽的机器上也不溢出 */
+  #login-card,
+  #chpw-card {
+    width: calc(100vw - 28px);
+    max-width: 328px;
+    padding: 22px 18px 18px;
   }
 }
