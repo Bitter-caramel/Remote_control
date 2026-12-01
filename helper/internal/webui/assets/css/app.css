@@ -2025,6 +2025,13 @@ input[type="checkbox"] {
   cursor: not-allowed;
 }
 
+/* 触屏没有悬停：撤回按钮直接常显，否则手机上永远点不到 */
+@media (hover: none) {
+  .chat-ops {
+    opacity: 1;
+  }
+}
+
 .chat-compose {
   flex: none;
   display: flex;
@@ -2718,10 +2725,11 @@ input[type="checkbox"] {
     padding: 12px;
   }
 
-  /* 底部面板：整条贴在导航条之上，收起时浮在导航条右上 */
+  /* 底部面板：整条贴在导航条之上，收起时浮在导航条右上。
+     高度压到 46vh：手机屏幕本来就矮，再给键盘留位置 */
   #dock {
     bottom: var(--rail-h);
-    max-height: 55vh;
+    max-height: 46vh;
   }
   #dock.collapsed {
     right: 10px;
@@ -2729,6 +2737,47 @@ input[type="checkbox"] {
   }
   #dock-body {
     padding: 10px 12px 14px;
+  }
+
+  /* 聊天室：输入区贴边、气泡放宽，发送键加高方便点按；
+     输入框 16px 是 iOS 的底线——小于它会触发聚焦自动放大 */
+  .chat-log {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .chat-item {
+    gap: 8px;
+    padding: 4px 2px;
+  }
+  .chat-avatar {
+    width: 28px;
+    height: 28px;
+    font-size: 11.5px;
+  }
+  .chat-bubble {
+    max-width: min(84%, 560px);
+  }
+  .chat-compose {
+    padding: 6px 10px 8px;
+  }
+  .chat-input {
+    min-height: 46px;
+    padding: 8px 10px;
+    font-size: 16px;
+  }
+  .chat-send {
+    height: 38px;
+    padding: 0 14px;
+  }
+  .chat-compose-tools {
+    gap: 6px;
+  }
+  .chat-botsel {
+    max-width: 140px;
+  }
+  #login-card .input,
+  #chpw-card .input {
+    font-size: 16px;
   }
 
   /* 登录 / 改密卡片：不再固定 328px，320px 宽的机器上也不溢出 */
