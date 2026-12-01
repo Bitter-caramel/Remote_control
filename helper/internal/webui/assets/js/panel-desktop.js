@@ -116,6 +116,12 @@
     var movePending = null;
     var moveRaf = 0;
 
+    /* 虚拟指针：只有被控端是触屏系统（画面里没有系统指针）时才启用，
+       否则会和被控机自己画的指针同时出现两个。 */
+    var fakeCursor = false;
+    var cursorInside = false;   // 鼠标是否在画面区内
+    var lastPointer = null;     // 最近一次鼠标位置（取得操控那一刻用它落点）
+
     /* ---------- 主区 ---------- */
 
     var statusEl = UI.el("span", "status", "未选择机器");
@@ -152,7 +158,10 @@
     canvas.className = "rd-canvas";
     canvas.tabIndex = 0;
     var overlay = UI.el("div", "rd-overlay");
-    view.append(canvas, overlay);
+    /* 触屏被控端（手机 / 平板）没有系统指针，操控时用这个虚拟指针标出落点 */
+    var cursorEl = UI.el("div", "rd-cursor");
+    cursorEl.hidden = true;
+    view.append(canvas, overlay, cursorEl);
 
     /* 隐藏输入框：承接键盘与输入法（canvas 本身无法激活 IME）。
        不覆盖在画布上，避免挡住鼠标事件；点击画布时手动聚焦它。 */
@@ -221,6 +230,32 @@
       x = Math.max(0, Math.min(1, x));
       y = Math.max(0, Math.min(1, y));
       return { x: Math.round(x * 65535), y: Math.round(y * 65535) };
+    }
+
+    /* 虚拟指针落在「实际图像区域」内（夹掉黑边），
+       保证看到的位置就是真正注入到被控端的坐标。 */
+    function placeCursor(clientX, clientY) {
+      var vr = view.getBoundingClientRect();
+      var r = contentRect();
+      var x = clientX, y = clientY;
+      if (r.width && r.height) {
+        x = Math.max(r.left, Math.min(r.left + r.width - 1, x));
+        y = Math.max(r.top, Math.min(r.top + r.height - 1, y));
+      }
+      cursorEl.style.transform = "translate(" + (x - vr.left) + "px," + (y - vr.top) + "px)";
+    }
+
+    function refreshCursor() {
+      var show = fakeCursor && selfControl && cursorInside && !!lastPointer;
+      cursorEl.hidden = !show;
+      if (show) placeCursor(lastPointer.x, lastPointer.y);
+    }
+
+    /* 被控端的 os 以 android / ios 开头即为触屏系统 */
+    function needsFakeCursor() {
+      var info = UI.nav.botInfo ? UI.nav.botInfo() : null;
+      var os = info && info.os ? String(info.os).toLowerCase() : "";
+      return os.indexOf("android") === 0 || os.indexOf("ios") === 0;
     }
 
     function drawBitmap(bitmap) {
@@ -355,6 +390,7 @@
     function updateCtrlUI() {
       ctrlBtn.hidden = !canOperate;
       canvas.classList.toggle("controlling", selfControl);
+      refreshCursor();
       if (selfControl) {
         ctrlBtn.textContent = "释放操控";
         setStatus(currentBotID + " · 你正在操控", "ok");
@@ -460,6 +496,10 @@
       selfControl = false;
       holderName = "";
       imgW = imgH = 0;
+      fakeCursor = needsFakeCursor();
+      cursorInside = false;
+      lastPointer = null;
+      refreshCursor();
       statEl.textContent = "";
       statEl.hidden = true;
       overlay.hidden = false;
@@ -521,6 +561,7 @@
       e.preventDefault();
       canvas.focus();
       ime.focus();
+      cursorEl.classList.add("down");
       if (!selfControl || e.button > 2) return;
       var p = toNorm(e.clientX, e.clientY);
       downButtons[e.button] = true;
@@ -528,6 +569,7 @@
     });
 
     function onWindowMouseUp(e) {
+      cursorEl.classList.remove("down");
       if (!downButtons[e.button]) return;
       delete downButtons[e.button];
       var p = toNorm(e.clientX, e.clientY);
@@ -535,7 +577,23 @@
     }
     window.addEventListener("mouseup", onWindowMouseUp);
 
+    canvas.addEventListener("mouseenter", function () {
+      cursorInside = true;
+      refreshCursor();
+    });
+
+    canvas.addEventListener("mouseleave", function () {
+      cursorInside = false;
+      refreshCursor();
+    });
+
     canvas.addEventListener("mousemove", function (e) {
+      lastPointer = { x: e.clientX, y: e.clientY };
+      cursorInside = true;
+      if (fakeCursor && selfControl) {
+        cursorEl.hidden = false;
+        placeCursor(e.clientX, e.clientY);
+      }
       if (!selfControl) return;
       var p = toNorm(e.clientX, e.clientY);
       movePending = p;
